@@ -1,6 +1,8 @@
 // Public engine API. Decks import only from here.
-export { createDeck, type Deck, type DeckEvents, type DeckInfo, type DeckOptions } from './core/deck';
-export type { SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
+export { createDeck, type Deck, type DeckAudio, type DeckEvents, type DeckInfo, type DeckOptions } from './core/deck';
+export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
+// Sound definitions and DSP live in '@engine/audio/synth' (also loaded by the synth worker).
+export type { AudioOptions, AudioState, BedRef, PlayOptions, SampleDef, SoundRef, TransitionAudio } from './audio/engine';
 export type { BeatDef, Cue, PointerState, SceneState } from './core/beats';
 export { Emitter } from './core/events';
 export { clamp, ease, hashString, lerp, remap, rng, smoothstep, type Ease } from './core/math';

@@ -6,6 +6,7 @@
 // one implementation covers both directions. With reverse: 'own' going back
 // is a forward run of its own: A is the scene leaving, B the one arriving,
 // p 0 -> 1, `reverse` true.
+import type { SoundRef, TransitionAudio } from '../audio/engine';
 import type { SceneState } from '../core/beats';
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { View } from '../gfx/view';
@@ -102,6 +103,8 @@ export interface TransitionDef {
   needs?: readonly TransitionNeed[];
   /** Default params; a scene's ref params override them key by key. */
   params?: TransitionParams;
+  /** Sound of a run, kept in step with its time (see engine/audio/engine.ts TransitionAudio). */
+  audio?: TransitionAudio | SoundRef;
   create(ctx: TransitionContext): TransitionInstance;
 }
 

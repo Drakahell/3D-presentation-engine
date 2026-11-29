@@ -1,4 +1,5 @@
 // Scene contract and the host that runs one scene inside the deck.
+import type { BedRef, PlayOptions, SoundRef } from '../audio/engine';
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { Post, PostSystem } from '../gfx/post';
 import type { View } from '../gfx/view';
@@ -28,6 +29,13 @@ export interface SceneContext {
   fx: Fx;
   /** Deterministic random stream, seeded by scene id (+ optional salt). */
   rng(salt?: number): () => number;
+  /** Sounds for interaction (pointer); beat-timed sounds belong in cues. */
+  audio: SceneAudio;
+}
+
+export interface SceneAudio {
+  /** Play a sound now (ignored during seeks, captures, before the first gesture and while muted). */
+  play(sound: SoundRef, opts?: PlayOptions): void;
 }
 
 export interface SceneInstance {
@@ -66,6 +74,8 @@ export interface SceneDef {
   beats: BeatDef[];
   /** Speaker notes per beat. */
   notes?: string[];
+  /** Beds (looping sounds) mixed in while the scene is on screen, crossfaded by transitions. */
+  audio?: { bed?: BedRef | readonly BedRef[] };
   create(ctx: SceneContext): SceneInstance;
 }
 
@@ -75,6 +85,7 @@ export interface HostDeps {
   text: TextSystem;
   post: PostSystem;
   pointer: PointerState;
+  audio: SceneAudio;
   onCue(scene: SceneHost, beat: number, cue: Cue): void;
 }
 
@@ -89,6 +100,8 @@ export class SceneHost {
   private readonly post: ReturnType<PostSystem['scoped']>;
   private readonly fx: Fx;
   private readonly handoffWarned = new Set<string>();
+  /** The scene's beds as a list (empty: none). */
+  readonly beds: readonly BedRef[];
 
   constructor(
     readonly def: SceneDef,
@@ -100,6 +113,8 @@ export class SceneHost {
     this.text = deps.text.scoped();
     this.post = deps.post.scoped(this.gfx);
     this.fx = createFx(this.gfx, deps.view);
+    const bed = def.audio?.bed;
+    this.beds = bed === undefined ? [] : typeof bed === 'string' || !Array.isArray(bed) ? [bed as BedRef] : bed;
   }
 
   get ready(): boolean {
@@ -116,6 +131,7 @@ export class SceneHost {
         post: this.post,
         fx: this.fx,
         rng: (salt = 0) => rng(seed ^ Math.imul(salt + 1, 0x9e3779b1)),
+        audio: this.deps.audio,
       });
       await inst.init?.();
       this.inst = inst;

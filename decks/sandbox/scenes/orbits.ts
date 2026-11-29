@@ -9,9 +9,18 @@ export const orbits: SceneDef = {
   enter: 'lens',
   beats: [
     { dur: 1.4, delay: 0.3, hold: 2 },
-    { dur: 2.8, hold: 2.5 },
-    { dur: 2.2, hold: 3 },
+    {
+      dur: 2.8,
+      hold: 2.5,
+      cues: [
+        { at: 0.15, sfx: { use: 'chime', pan: -0.4 } },
+        { at: 0.7, sfx: 'chime' },
+        { at: 1.3, sfx: { use: 'chime', pan: 0.4, gain: 0.8 } },
+      ],
+    },
+    { dur: 2.2, hold: 3, cues: [{ at: 1.5, sfx: 'bloom' }] },
   ],
+  audio: { bed: { use: 'hum', gain: 0.9, cutoff: (s) => 1500 + 3000 * s.p[2]! } },
   notes: ['One body.', 'It sheds seven moons.', 'They fuse into a ring.'],
   create({ gfx }) {
     const pass = gfx.pass(frag, { uPalette: null, uIn: 0, uSplit: 0, uRing: 0, uEnter: 1 });

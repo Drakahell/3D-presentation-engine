@@ -10,9 +10,15 @@ export const abyss: SceneDef = {
   enter: { use: 'splinter', params: { cuts: 11 } },
   beats: [
     { dur: 2.2, hold: 2 },
-    { dur: 1.8, hold: 3 },
+    { dur: 1.8, hold: 3, cues: [{ at: 0, sfx: 'thud' }, { at: 0.1, sfx: 'bloom' }] },
     { dur: 2.4, hold: 3 },
   ],
+  audio: {
+    bed: [
+      { use: 'air', cutoff: (s) => 900 * 2 ** (2 * s.p[1]!) },
+      { use: 'hum', gain: (s) => 0.6 * s.p[2]!, cutoff: 500 },
+    ],
+  },
   notes: ['Fly into the lattice.', 'The veins ignite (bloom).', 'The light turns warm (grade + halation).'],
   create({ gfx, post, text }) {
     const pass = gfx.pass(frag, { uIn: 0, uIgnite: 0, uWarm: 0, uDetail: 1, uLoad: LOAD });

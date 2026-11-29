@@ -6,6 +6,7 @@
 //
 // "early"/"late" are deck order, so a transition played backwards sees the
 // same A and B with p running 1 -> 0.
+import { AudioEngine, type AudioOptions, type AudioState, type PlayOptions, type SoundRef, type TransitionAudio } from '../audio/engine';
 import { formatAddress, parseAddress } from '../dev/address';
 import { builtinTransitions } from '../fx/builtin';
 import { createFx } from '../fx/fx';
@@ -61,6 +62,25 @@ export interface DeckOptions {
    * transitions, where text takes part in the effect).
    */
   sharpText?: boolean;
+  /**
+   * Sound: the synth worker (or sound library) and samples, volume, seed.
+   * Off with false, `?audio=off`, or in headless runs (webdriver; `?audio=on` overrides).
+   */
+  audio?: AudioOptions | false;
+}
+
+export interface DeckAudio {
+  /** false: the deck has no sound at all (see DeckOptions.audio). */
+  readonly enabled: boolean;
+  /** Play a sound now (ignored during seeks and captures, before the first gesture, while muted). */
+  play(sound: SoundRef, opts?: PlayOptions): void;
+  muted(): boolean;
+  /** Muting suspends the audio thread entirely. */
+  setMuted(on: boolean): void;
+  toggleMute(): void;
+  /** Read, or set (0..1) and read, the master volume. */
+  volume(v?: number): number;
+  state(): AudioState;
 }
 
 export interface DeckInfo {
@@ -80,7 +100,10 @@ export interface DeckEvents {
   move: DeckInfo;
   'transition:start': { from: string; to: string; name: string; reverse: boolean; dur: number };
   'transition:end': { from: string; to: string; name: string };
+  /** A cue with `emit` fired (cues that only play a sound send no event). */
   cue: { scene: string; beat: number; emit: string; data?: unknown };
+  /** Audio state changed (unlocked, muted, sounds rendered, errors). */
+  audio: AudioState;
   auto: boolean;
   black: boolean;
   /** The quality tier changed (dynamic resolution). */
@@ -104,6 +127,7 @@ export interface DebugState {
   tiers: number;
   pinned: number | null;
   targets: GfxStats;
+  audio: AudioState;
   /**
    * Every scene: id, title, seconds of each beat (delay + dur), the transition
    * that brings it on (`enter`) and the one played when going back out of it to
@@ -117,6 +141,7 @@ export interface Deck {
   readonly gfx: Gfx;
   readonly view: View;
   readonly text: Text;
+  readonly audio: DeckAudio;
   advance(): void;
   back(): void;
   /** Go to a scene (id or index) at a beat, with a fade. */
@@ -206,6 +231,18 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const th = new TransitionHost(registry, gfx, view);
   const defaultTransition: TransitionRef = opts.defaultTransition ?? 'fade';
   const pointer: PointerState = { x: 960, y: 540, down: false };
+  const audio = new AudioEngine(opts.audio, (s) => events.emit('audio', s));
+  /** > 0 while logic runs as a fast-forward (seek, debug.step): nothing may sound. */
+  let quiet = 0;
+  const muffled = <T>(fn: () => T): T => {
+    quiet++;
+    try {
+      return fn();
+    } finally {
+      quiet--;
+    }
+  };
+  const sceneAudio = { play: (sound: SoundRef, o?: PlayOptions) => void (quiet || audio.play(sound, o)) };
 
   const hosts = scenes.map(
     (def, i) =>
@@ -215,7 +252,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         text,
         post,
         pointer,
-        onCue: (h, beat, cue) => events.emit('cue', { scene: h.def.id, beat, emit: cue.emit, data: cue.data }),
+        audio: sceneAudio,
+        onCue: (h, beat, cue) => {
+          if (cue.sfx && !quiet) audio.play(cue.sfx);
+          if (cue.emit) events.emit('cue', { scene: h.def.id, beat, emit: cue.emit, data: cue.data });
+        },
       }),
   );
 
@@ -337,15 +378,18 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         h.init()
           .then(() => {
             // Compile its programs now (between frames), not on its first transition.
+            // scene updates run here as a compile pass: nothing they ask for may sound
             if (h.index !== cur && !inRun(h)) {
-              h.park(false);
-              h.warm(B, () => text.flush(textPpu()));
-              // and the transition between it and the current scene (handoff path included)
-              const here = hosts[cur];
-              if (!th.run && here?.ready && Math.abs(h.index - cur) === 1) {
-                if (h.index > cur) warmPair(here, h);
-                else warmPair(h, here);
-              }
+              muffled(() => {
+                h.park(false);
+                h.warm(B, () => text.flush(textPpu()));
+                // and the transition between it and the current scene (handoff path included)
+                const here = hosts[cur];
+                if (!th.run && here?.ready && Math.abs(h.index - cur) === 1) {
+                  if (h.index > cur) warmPair(here, h);
+                  else warmPair(h, here);
+                }
+              });
             }
             h.park(Math.abs(h.index - cur) > 1);
           })
@@ -365,6 +409,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const complete = (runQueued: boolean) => {
     const t = th.finish();
     if (!t) return;
+    audio.transitionEnd(!runQueued, t.t, t.speed); // finished: the sound rings out (or starts, if due now); cut short: it fades
     cur = t.to.index;
     events.emit('transition:end', { from: t.from.def.id, to: t.to.def.id, name: t.def.id });
     moved();
@@ -396,6 +441,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       // Both scenes render every frame now: make room before the first slow frame.
       if (quality.expect((cost.get(cur) ?? 0) + (cost.get(to) ?? 0))) applyQuality();
       events.emit('transition:start', { from: hosts[cur]!.def.id, to: next.def.id, name: run.def.id, reverse, dur: run.dur });
+      if (!quiet) audio.transitionStart(run.def.audio, run.dur, reverse, run.mode);
       if (run.dur <= 0) {
         complete(true);
       } else {
@@ -611,6 +657,15 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
    * it is, without touching its state.
    */
   async function warmUp(around: number, label: string, keep: SceneHost | null): Promise<void> {
+    quiet++; // scene updates during warm-up are a compile pass: silent
+    try {
+      await warmUpQuiet(around, label, keep);
+    } finally {
+      quiet--;
+    }
+  }
+
+  async function warmUpQuiet(around: number, label: string, keep: SceneHost | null): Promise<void> {
     const loader = makeLoader?.() ?? null;
     const mode = opts.warm ?? 'all';
     const list = hosts.filter((h) => h.index === around || h === keep || (mode === 'all' ? true : mode === 'near' && Math.abs(h.index - around) <= 1));
@@ -708,8 +763,51 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   await text.fonts.ready();
   const start = opts.hash !== false ? fromHash() : null;
   startAt = { idx: start?.idx ?? 0, beat: start?.beat ?? 0 };
+  // Render sounds in the order the show reaches them: the start scene's first, then outwards.
+  if (audio.enabled) {
+    const names: string[] = [];
+    const add = (ref: SoundRef | false | undefined) => {
+      if (ref) names.push(typeof ref === 'string' ? ref : ref.use);
+    };
+    const addTransition = (a: TransitionAudio | SoundRef | undefined) => {
+      if (!a) return;
+      if (typeof a === 'object' && 'sound' in a) {
+        add(a.sound);
+        if (a.reverse && a.reverse !== 'mirror' && a.reverse !== 'same') add(a.reverse);
+      } else add(a);
+    };
+    const order = [...hosts].sort((a, b) => Math.abs(a.index - startAt.idx) - Math.abs(b.index - startAt.idx) || a.index - b.index);
+    for (const h of order) {
+      for (const b of h.beds) add(typeof b === 'string' ? b : b.use);
+      for (const beat of h.def.beats) for (const c of beat.cues ?? []) add(c.sfx);
+      const ref = h.def.enter ?? defaultTransition;
+      addTransition(registry.def(ref).audio);
+      const back = th.reverseRef(ref);
+      if (back) addTransition(registry.def(back).audio);
+    }
+    audio.prefetch([...new Set(names)]);
+  }
   await warmUp(startAt.idx, 'Loading', null);
   await go(startAt.idx, { beat: startAt.beat });
+
+  // ---------- audio, once per frame ----------
+  // Beds: each scene on screen adds its beds weighted by its share of the
+  // transition (time progress); the transition sound follows the run's time,
+  // speed (hurry) and holds (scrubbing, pause).
+  const syncAudio = () => {
+    if (!audio.enabled) return;
+    const r = th.run;
+    audio.bedsBegin();
+    if (r) {
+      audio.bedsAdd(r.from.beds, r.from.state, 1 - r.q, r.from.def.id);
+      audio.bedsAdd(r.to.beds, r.to.state, r.q, r.to.def.id);
+      audio.transitionSync(r.t, r.speed, paused || th.frozen !== null);
+    } else if (cur >= 0) {
+      const h = hosts[cur]!;
+      audio.bedsAdd(h.beds, h.state, 1, h.def.id);
+    }
+    audio.bedsApply(black);
+  };
 
   // ---------- frame loop ----------
   let lastNow = -1;
@@ -730,6 +828,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     timer.begin();
     resize();
     if (!paused) update(dt);
+    syncAudio();
     text.flush(textPpu());
     post.setTime(time);
     render();
@@ -755,6 +854,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           last: () => void jump(hosts.length - 1),
           toggleAuto: () => setAuto(!auto),
           toggleBlack,
+          toggleMute: () => audio.setMuted(!audio.isMuted()),
           toLogical: (cx, cy) => view.fromClient(cx, cy, canvas.getBoundingClientRect()),
           pointer(e) {
             pointer.x = e.x;
@@ -820,6 +920,15 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   }
 
   async function seek(address: string): Promise<void> {
+    quiet++;
+    try {
+      await seekQuiet(address);
+    } finally {
+      quiet--;
+    }
+  }
+
+  async function seekQuiet(address: string): Promise<void> {
     const a = parseAddress(address);
     if (busy) throw new Error('deck is busy (a scene is loading)');
     setAuto(false);
@@ -863,6 +972,18 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     toggleBlack,
     info,
     quality: () => quality.info(),
+    audio: {
+      enabled: audio.enabled,
+      play: sceneAudio.play,
+      muted: () => audio.isMuted(),
+      setMuted: (on) => audio.setMuted(on),
+      toggleMute: () => audio.setMuted(!audio.isMuted()),
+      volume(v) {
+        if (v !== undefined) audio.setVolume(v);
+        return audio.volume();
+      },
+      state: () => audio.state(),
+    },
     debug: {
       freeze(q) {
         th.frozen = q === null ? null : clamp(q);
@@ -872,10 +993,12 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       },
       step(seconds) {
         // flush per step: each step is a frame, so text poses restart from rest
-        for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
-          update(Math.min(1 / 60, seconds - t));
-          text.flush(textPpu());
-        }
+        muffled(() => {
+          for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
+            update(Math.min(1 / 60, seconds - t));
+            text.flush(textPpu());
+          }
+        });
       },
       tier(t) {
         pinnedTier = t;
@@ -910,6 +1033,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           tiers: quality.tiers.length,
           pinned: pinnedTier,
           targets: gfx.stats(),
+          audio: audio.state(),
           scenes: hosts.map((x) => ({
             id: x.def.id,
             title: x.def.title ?? x.def.id,
@@ -928,6 +1052,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       canvas.removeEventListener('webglcontextlost', onLost);
       canvas.removeEventListener('webglcontextrestored', onRestored);
       for (const h of hosts) h.dispose();
+      audio.dispose();
       registry.dispose();
       text.dispose();
       post.dispose();

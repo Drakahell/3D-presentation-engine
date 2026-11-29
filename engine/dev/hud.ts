@@ -3,6 +3,7 @@
 //   stats       scene / beat / time, frame and GPU ms, quality tier, targets and memory
 //   timeline    the current scene's beats; drag to scrub (seek + pause)
 //   transition  pick a neighbour pair and direction, drag q to scrub it
+//   audio       context state, rendered sounds, voices, mute
 //   controls    pause, +1 frame, handoffs on/off, quality tier, copy the frame address
 //
 // Every scrub goes through deck.debug.seek, so what you see is exactly what
@@ -44,6 +45,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     <div class="row"><b data-k="scene"></b><span class="dim" data-k="beat"></span></div>
     <div class="row dim" data-k="perf"></div>
     <div class="row dim" data-k="mem"></div>
+    <div class="row dim"><span data-k="aud"></span><button data-k="mute" title="mute (M)">mute</button></div>
     <div class="row" data-k="trans"></div>
     <div class="bar" data-k="bar"></div>
     <div class="row">
@@ -164,6 +166,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     deck.debug.step(1 / 60);
   });
   el('handoff').addEventListener('click', () => deck.debug.handoff(!st.handoffs));
+  el('mute').addEventListener('click', () => deck.audio.toggleMute());
   tier.addEventListener('change', () => deck.debug.tier(tier.value === 'auto' ? null : Number(tier.value)));
   el('copy').addEventListener('click', () => {
     const a = deck.debug.address();
@@ -207,6 +210,13 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       ` · tier ${qi.tier} ×${qi.scale} d${qi.detail}${qi.capMs ? ` · cap ${qi.capMs.toFixed(0)} ms` : ''}`;
     const t = st.targets;
     el('mem').textContent = `targets ${t.targets} (${t.parked} parked) · ~${(t.bytes / 2 ** 20).toFixed(0)} MB`;
+    const a = st.audio;
+    el('aud').textContent = !a.enabled
+      ? 'audio off'
+      : `audio ${a.muted ? 'muted' : a.running ? 'on' : 'locked (key or click)'} · ${a.ready}/${a.total} sounds · ${a.voices} voices` +
+        (a.errors.length ? ` · ${a.errors.length} errors` : '');
+    el('mute').hidden = !a.enabled;
+    el('mute').classList.toggle('on', a.muted);
     const tr = st.transition;
     el('trans').innerHTML = tr
       ? `<span class="hot">${tr.name}</span> ${tr.from} → ${tr.to}${tr.reverse ? ' (back)' : ''} · q ${tr.q.toFixed(3)} / ${tr.dur.toFixed(2)} s${st.frozen !== null ? ' · held' : ''}`

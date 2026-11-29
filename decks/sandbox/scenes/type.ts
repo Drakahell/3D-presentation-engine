@@ -23,9 +23,11 @@ export const type: SceneDef = {
   beats: [
     { dur: 1.6, delay: 0.2, hold: 2 },
     { dur: 1.4, hold: 3 },
-    { dur: 2.4, hold: 3 },
-    { dur: 1.6, hold: 3 },
+    // the code types itself: one tick per burst of characters (takes vary, never twice in a row)
+    { dur: 2.4, hold: 3, cues: [0.1, 0.35, 0.55, 0.8, 1.05, 1.3, 1.5, 1.75, 2.0, 2.2].map((at) => ({ at, sfx: 'tick' })) },
+    { dur: 1.6, hold: 3, cues: [{ at: 0.05, sfx: 'chime' }] },
   ],
+  audio: { bed: { use: 'glow', gain: 0.6, cutoff: 900 } },
   notes: [
     'Title focuses in glyph by glyph.',
     'Paragraph stands up line by line.',

@@ -5,14 +5,17 @@
 //
 // Scene code reads progress through helpers (k, seg, at) and never stores
 // "has played" flags itself; one-shot side effects go through cues.
+import type { SoundRef } from '../audio/engine';
 import { clamp, remap, type Ease } from './math';
 
 export interface Cue {
   /** Seconds into the beat (after its delay). */
   at: number;
   /** Event name delivered with the deck `cue` event. */
-  emit: string;
+  emit?: string;
   data?: unknown;
+  /** Sound played when the cue fires (live playback only: not during seeks and captures). */
+  sfx?: SoundRef;
 }
 
 export interface BeatDef {

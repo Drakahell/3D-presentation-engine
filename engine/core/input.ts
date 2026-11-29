@@ -8,6 +8,7 @@ export interface InputTarget {
   last(): void;
   toggleAuto(): void;
   toggleBlack(): void;
+  toggleMute(): void;
   /** Forwarded pointer event in logical coordinates; true = consumed by the scene. */
   pointer(e: ScenePointerEvent): boolean;
   toLogical(clientX: number, clientY: number): [number, number];
@@ -45,6 +46,7 @@ export function attachInput(canvas: HTMLCanvasElement, t: InputTarget): () => vo
       else void document.documentElement.requestFullscreen().catch(() => {});
     } else if (k === 'a' || k === 'A') t.toggleAuto();
     else if (k === '.' || k === 'b' || k === 'B') t.toggleBlack();
+    else if (k === 'm' || k === 'M') t.toggleMute();
   });
 
   let downX = 0;

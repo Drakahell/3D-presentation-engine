@@ -1,4 +1,5 @@
 import { createDeck } from '@engine';
+import SynthWorker from './audio/synth.worker?worker&inline';
 import { abyss } from './scenes/abyss';
 import { ember } from './scenes/ember';
 import { lattice } from './scenes/lattice';
@@ -14,6 +15,8 @@ const deck = await createDeck({
   canvas: document.getElementById('stage') as HTMLCanvasElement,
   scenes: [lattice, orbits, prism, type, abyss, ember],
   transitions: [veil, lens, silhouette, splinter],
+  // Procedural sounds rendered in a worker while the deck loads (decks/sandbox/audio).
+  audio: { synth: () => new SynthWorker() },
   fonts: {
     roles: { serif: { family: 'Georgia, "Times New Roman", serif', weight: 400 } },
   },
@@ -53,4 +56,9 @@ if (import.meta.env.DEV && deck) {
     console.debug(`[sandbox] quality tier ${q.tier}: scale ${q.scale}, detail ${q.detail} (frame ${q.frameMs.toFixed(1)} ms, gpu ${q.gpuMs?.toFixed(1) ?? '-'} ms)`),
   );
   deck.events.on('context', (c) => console.debug(`[sandbox] context ${c}`));
+  let sounds = -1;
+  deck.events.on('audio', (a) => {
+    if (a.ready === a.total && a.total > 0 && sounds !== a.ready) console.debug(`[sandbox] audio: ${a.total} takes ready`);
+    sounds = a.ready;
+  });
 }

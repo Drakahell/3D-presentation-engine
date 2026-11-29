@@ -5,6 +5,7 @@ import frag from './veil.frag.glsl';
 export const veil: TransitionDef = {
   id: 'veil',
   dur: 1.4,
+  audio: { sound: 'whoosh', at: 0.5 },
   create({ gfx }) {
     const pass = gfx.pass(frag, { tA: null, tB: null, p: 0, uDir: [1, 0] });
     const u = pass.uniforms;

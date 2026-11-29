@@ -10,9 +10,15 @@ export const ember: SceneDef = {
   enter: 'fade',
   beats: [
     { dur: 2.4, hold: 2 },
-    { dur: 2.6, hold: 3 },
+    { dur: 2.6, hold: 3, cues: [{ at: 0.4, sfx: 'bloom' }] },
     { dur: 2, hold: 3 },
   ],
+  audio: {
+    bed: [
+      { use: 'air', gain: (s) => 0.7 * (1 - s.p[2]!), cutoff: 600 },
+      { use: 'glow', gain: (s) => 0.3 + 0.7 * s.p[1]!, cutoff: (s) => 600 * 2 ** (3 * s.p[1]!) },
+    ],
+  },
   notes: ['A cloud gathers.', 'The sun rises behind it (bloom on HDR).', 'It thins out; the grade fades to paper.'],
   create({ gfx, post, text }) {
     const pass = gfx.pass(frag, { uForm: 0, uSun: 0, uBreak: 0, uDetail: 1, uLoad: LOAD });

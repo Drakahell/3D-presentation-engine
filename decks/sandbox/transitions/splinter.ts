@@ -90,6 +90,8 @@ export const splinter: TransitionDef = {
   dur: 2,
   reverse: 'own',
   reverseScale: 0.7,
+  // the crack lands as the frame breaks; going back ('own') it plays forwards again
+  audio: { sound: 'crack', at: 0.1 },
   needs: ['handoff:point'],
   params: { cuts: 9, seed: 7 },
   linked: { exit: [0, 0.3], enter: [0.25, 1] },

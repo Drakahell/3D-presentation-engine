@@ -8,7 +8,8 @@
     "build": "node tools/cli.mjs build",
     "typecheck": "tsc --noEmit",
     "capture": "node tools/capture.mjs",
-    "test:visual": "node tools/capture.mjs --test"
+    "test:visual": "node tools/capture.mjs --test",
+    "test:audio": "node tools/audio-test.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

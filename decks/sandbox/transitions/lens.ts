@@ -20,6 +20,8 @@ const FALLBACK_PALETTE: [number, number, number][] = [
 export const lens: TransitionDef = {
   id: 'lens',
   dur: 1.6,
+  // the pop lands as the bubble opens past the frame
+  audio: { sound: 'swell', at: 0.62 },
   needs: ['mips', 'handoff:point', 'handoff:palette'],
   params: { power: 1 },
   // The old scene keeps playing while the bubble is small; the new one settles as it opens.

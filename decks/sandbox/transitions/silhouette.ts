@@ -18,6 +18,7 @@ const parseHex = (c: ColorLike): [number, number, number] => {
 export const silhouette: TransitionDef = {
   id: 'silhouette',
   dur: 1.8,
+  audio: { sound: 'sweep', at: 0.5 },
   needs: ['handoff:mask'],
   params: { seam: '#ffd9b0' },
   create({ gfx, fx }) {

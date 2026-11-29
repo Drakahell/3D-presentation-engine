@@ -11,9 +11,10 @@ export const prism: SceneDef = {
   enter: { use: 'veil', params: { dir: [1, 0.35] } },
   beats: [
     { dur: 1.3, hold: 2 },
-    { dur: 2.2, hold: 2.5 },
+    { dur: 2.2, hold: 2.5, cues: [{ at: 0.1, sfx: 'shard' }] },
     { dur: 1.8, hold: 3 },
   ],
+  audio: { bed: { use: 'glow', cutoff: (s) => 700 * 2 ** (2.5 * s.p[2]!) } },
   notes: ['A solid appears.', 'Its faces come apart.', 'The light warms.'],
   create({ gfx, text }) {
     const target = gfx.target({ type: 'half', samples: 4, depth: true });

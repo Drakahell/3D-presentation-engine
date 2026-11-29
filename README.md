@@ -12,6 +12,7 @@ npm run typecheck
 node tools/serve-dist.mjs   # serve dist/ on http://localhost:4173 to check built files
 npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captures/
 npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
+npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
 ```
 
 The deck name is a folder in `decks/`; `sandbox` is the default.
@@ -31,12 +32,14 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
   fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
+  audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
   shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling)
   ui/                DOM fallback, loading screen
   dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
-decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, assets/
-tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests
+decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, audio/, assets/
+tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, audio test
 tests/visual/<deck>/ frames.json + baseline PNGs
+tests/audio/<deck>.json  stored hashes of every sound take (npm run test:audio)
 ```
 
 ## Writing a deck
@@ -183,7 +186,7 @@ create({ gfx, post }) {
 - Captures: the start tier depends on the machine, so pin it (`debug.tier(0)`, or
   `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
-Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
+Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black, M mute.
 Dev console: `__deck.debug.seek('orbits/2@1.4')`, `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
 `__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
@@ -192,6 +195,57 @@ steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `
 so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
 rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.
+
+## Sound
+
+Sounds are code: a deck defines them in `audio/sounds.ts` and a two-line worker renders them while the
+deck loads (in the order the show reaches them, start scene first). Every take is computed at 48 kHz from
+a seed, so the same deck sounds the same every time (bit for bit within one JS engine — V8 in Chrome, Edge
+and Node; Firefox and Safari may differ in the last bits of `Math.sin`/`exp`); nothing is downloaded or
+decoded at show time.
+
+```ts
+// audio/sounds.ts — DSP toolkit and types from '@engine/audio/synth'
+export const sounds = defineSounds({
+  drone: { dur: 2 ** 19 / SR, loop: true, tail: 0, gain: 0.3,              // padsynth output loops by itself
+    render(o, r) { const x = padsynth({ n: 2 ** 19, f0: 55, partials: [[1, 1], [2, 0.5]], r }); o.l.set(x); o.r.set(x); } },
+  ping: { dur: 1.5, variants: 4, render(o, r, v) { /* write o.l / o.r per sample */ } },
+  whoosh: { dur: 1.9, mark: 0.85, span: 1.4, render(o, r) { /* … */ } },  // mark = the hit, span = its length
+});
+// audio/synth.worker.ts
+import { serveSynth } from '@engine/audio/worker';
+import { sounds } from './sounds';
+serveSynth(sounds);
+// main.ts
+import SynthWorker from './audio/synth.worker?worker&inline';
+await createDeck({ …, audio: { synth: () => new SynthWorker(), volume: 0.8, seed: 1 } });
+```
+
+Where sounds play:
+- **Cues:** `{ at: 0.4, sfx: 'ping' }` or `sfx: { use: 'ping', pan: -0.5, gain: 0.7, detune: 100 }` — forward
+  only, once, like every cue. A sound with `variants` plays a different take each time, never twice in a row.
+- **Beds:** `SceneDef.audio = { bed: { use: 'drone', gain: (s) => s.p[1], cutoff: (s) => 400 + 4000 * s.p[2] } }`
+  (one ref or a list; numbers or functions of the scene state, cutoff = low-pass Hz). Transitions crossfade
+  beds by time progress; a bed both scenes use keeps playing at its level. Blacking out ducks beds and music.
+- **Transitions:** `TransitionDef.audio = { sound: 'whoosh', at: 0.5 }` lands the sound's `mark` at time
+  progress 0.5. The sound is stretched (playback rate within 0.6–1.6, `stretch: false` / `[lo, hi]`) so its
+  `span` matches the run, speeds up with a hurry, goes quiet while a scrubber holds the run and fades
+  when a jump cuts it short; a sound due at the very end (`at` near 1, or skipped over by a hurry) starts
+  as the run ends instead of being lost. Going back: `reverse: 'mirror'` (default for mirrored transitions) plays it
+  reversed, `'same'` forwards (default for `reverse: 'own'`), another ref or `false`.
+- **Interaction:** `ctx.audio.play('ping', { pan })` in a scene's `pointer` handler; `deck.audio.play(…)` from deck code.
+- **Samples** (music, recordings): `audio: { samples: { theme: { src: themeUrl, loop: true } } }` with an
+  imported Opus/MP3/WAV file; decoded while loading, then used by name like any synth sound (loops go to the
+  music bus).
+
+Buses `sfx`, `bed`, `music` → master → limiter. The AudioContext starts on the presenter's first key or
+click (browser rule; before that the deck is silent; sounds of that first gesture already play).
+Scene updates run during warm-up and background prewarm are silent too. M mutes and suspends the audio thread. Seeks,
+`debug.step`, captures and visual tests make no sound; headless runs (webdriver) and `?audio=off` get no
+audio at all (`?audio=on` forces it). `deck.audio.state()` lists every take with its samples hash (equal hash
+= identical audio), synth and main-thread milliseconds; the dev HUD shows the state and a mute button.
+Sandbox: 12 sounds in 19 takes (3 beds, 5 one-shots, 4 transition sounds), ≈1.2 s of worker time, <1 ms each on the
+main thread, +11 KB in the built file.
 
 ## Dev tools, captures and visual tests
 
