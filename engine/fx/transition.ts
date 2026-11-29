@@ -134,6 +134,12 @@ export class TransitionRegistry {
     return this.defs.has(id);
   }
 
+  /** The definition a ref names (the fallback for unknown names), without creating an instance. */
+  def(ref: TransitionRef | undefined): TransitionDef {
+    const name = ref === undefined ? this.fallback : typeof ref === 'string' ? ref : ref.use;
+    return this.defs.get(name) ?? this.defs.get(this.fallback)!;
+  }
+
   resolve(ref: TransitionRef | undefined): ResolvedTransition {
     const name = ref === undefined ? this.fallback : typeof ref === 'string' ? ref : ref.use;
     let def = this.defs.get(name);

@@ -29,6 +29,8 @@ export function attachInput(canvas: HTMLCanvasElement, t: InputTarget): () => vo
 
   on(window, 'keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // keys typed into form controls or dev tools (HUD sliders, selects) are theirs
+    if (e.target instanceof Element && e.target.closest('input, select, textarea, button, [data-deck-hud]')) return;
     const k = e.key;
     if (NEXT.has(k)) {
       e.preventDefault();

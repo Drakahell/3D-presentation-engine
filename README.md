@@ -10,6 +10,8 @@ npm run dev -- sandbox      # dev server on http://localhost:5173, reloads on .t
 npm run build -- sandbox    # -> dist/sandbox.html, one self-contained offline file
 npm run typecheck
 node tools/serve-dist.mjs   # serve dist/ on http://localhost:4173 to check built files
+npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captures/
+npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
 ```
 
 The deck name is a folder in `decks/`; `sandbox` is the default.
@@ -29,10 +31,12 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
   fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
-  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography
+  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling)
   ui/                DOM fallback, loading screen
+  dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, assets/
-tools/               CLI, Vite GLSL-include plugin, dist server
+tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests
+tests/visual/<deck>/ frames.json + baseline PNGs
 ```
 
 ## Writing a deck
@@ -180,7 +184,7 @@ create({ gfx, post }) {
   `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
 Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
-Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
+Dev console: `__deck.debug.seek('orbits/2@1.4')`, `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
 `__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
 (`null` = auto), `__deck.quality()` shows tier and timings. Sandbox: `?load=4` multiplies the raymarch
@@ -188,6 +192,44 @@ steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `
 so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
 rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.
+
+## Dev tools, captures and visual tests
+
+**Frame addresses** name any reproducible frame: `orbits` / `orbits/2` (end of beat 2),
+`orbits/2@1.25` (1.25 s after beat 2 started, delay included), `orbits>prism@0.4` (the transition at time
+progress 0.4), `prism>orbits@0.4` (the same pair going back). `deck.debug.seek(address)` reaches it in fixed
+1/60 s steps from a reset with deck time 0 (earlier beats complete, the leaving scene of a transition at
+the end of its last beat), so the same address always gives the same pixels; a seeked transition is held
+until the presenter navigates. `debug.pause(on)`, `debug.address()`, `debug.capture()` (PNG data URL of a
+frame rendered right now), `debug.state()`. Scenes must derive what they draw from `SceneState`
+(and their own seeds): a scene that accumulates hidden state across frames will not reproduce.
+
+**Dev HUD** (dev server; `` ` `` toggles it, `?dev` shows it at start): scene / beat / time, fps, frame and GPU
+ms, quality tier, render targets and their memory, the running transition. Drag the beat bar to scrub the
+scene, pick a neighbour pair and drag q to scrub a transition (both pause), +1 frame, handoffs on/off,
+pin a tier, copy the address for `npm run capture`. After a click the HUD gives the keyboard back, so Space and the arrows navigate again.
+
+**Shader hot reload** (dev server): saving a `.glsl` swaps the new source into every live material that
+uses it (also through `#include`) and recompiles it; position, state and targets stay. A compile error is
+logged by three and that material draws nothing until the next save. Editing `.ts` still reloads the page
+(the hash keeps scene and beat).
+
+**Captures and visual tests** drive the built single file (`dist/<deck>.html?debug` exposes `__deck` in any
+build) in headless Edge (Chrome as fallback) via `playwright-core`; no browser download. By default WebGL
+runs on SwiftShader, so pixels match across machines (`--gpu` for the real GPU; baselines made one way
+only match that way). Tier 0 is pinned and logic paused.
+- `npm run capture -- <deck> <address...> [--out dir] [--size 1280x720] [--no-build]`
+- `npm run test:visual -- <deck> [--update] [--only text] [--no-build]` reads
+  `tests/visual/<deck>/frames.json` (`size`, `tolerance` per channel, `maxDiff` fraction of pixels, `frames`).
+  Baselines are `<address as file name>.png` beside it; failures write `.actual.png` and `.diff.png`
+  (differing pixels in yellow over a dimmed frame) to `__diff__/` and exit with 1.
+  Sandbox: 22 frames at 640x360 (grain and dither keep PNGs from compressing: ~8 MB), bit-identical run to run.
+  Errors the page logs fail the run: during a frame they fail that frame, while loading (warm-up compiles
+  every shader, so a broken shader shows up there) they fail the whole run, and `--update` then stores
+  nothing. A deck that crashes or shows its fallback while loading fails at once. Baselines no frame names
+  are reported as stale (`--update` removes them). A failing run lists the uncommitted changes in the deck,
+  engine and tools it was built from.
+  Run tests on a tree you are not editing: they build what is on disk at that moment.
 
 ## Shaders
 

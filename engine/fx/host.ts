@@ -107,7 +107,7 @@ export class TransitionHost {
 
   /** The ref used going back from a scene entered with `ref`, when it differs ('fade', { use }…); else null. */
   reverseRef(ref: TransitionRef): TransitionRef | null {
-    const rv = this.registry.resolve(ref).def.reverse ?? 'mirror';
+    const rv = this.registry.def(ref).reverse ?? 'mirror';
     return rv === 'mirror' || rv === 'own' ? null : rv;
   }
 

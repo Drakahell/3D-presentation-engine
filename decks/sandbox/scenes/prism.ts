@@ -43,7 +43,7 @@ export const prism: SceneDef = {
       fragmentShader: 'precision highp float; out vec4 o; void main() { o = vec4(1.); }',
       uniforms: material.uniforms,
     });
-    const maskTarget = gfx.target({ scale: 0.5 });
+    const maskTarget = gfx.target({ scale: 0.5, samples: 4 }); // MSAA: an antialiased silhouette
     const scene = new Scene();
     scene.add(mesh);
     const camera = new PerspectiveCamera(35, 16 / 9, 0.1, 50);

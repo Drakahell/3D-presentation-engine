@@ -126,8 +126,19 @@ export interface Gfx {
   scoped(owner: object): Gfx;
   /** Shrink (true) or restore (false) every resizable target of `owner`. */
   park(owner: object, parked: boolean): void;
+  /** Live render targets and an estimate of their GPU memory (dev HUD). */
+  stats(): GfxStats;
   dispose(): void;
 }
+
+export interface GfxStats {
+  targets: number;
+  parked: number;
+  /** Estimated bytes of colour, MSAA, depth and mip storage. */
+  bytes: number;
+}
+
+const BYTES: Record<NonNullable<TargetOptions['type']>, number> = { u8: 4, half: 8, float: 16 };
 
 const TYPES: Record<NonNullable<TargetOptions['type']>, TextureDataType> = {
   u8: UnsignedByteType,
@@ -141,6 +152,10 @@ const BLEND: Record<NonNullable<PassOptions['blend']>, Blending> = {
 };
 
 interface TargetMeta {
+  bpp: number;
+  depth: boolean;
+  samples: number;
+  mips: boolean;
   scale: number;
   fixed: boolean;
   owner: object | null;
@@ -201,7 +216,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       minFilter: o.mips ? LinearMipmapLinearFilter : filter,
       generateMipmaps: !!o.mips,
     });
-    targets.set(t, { scale, fixed, owner, parked: false });
+    targets.set(t, { bpp: BYTES[o.type ?? 'u8'], depth: !!o.depth, samples: o.samples ?? 0, mips: !!o.mips, scale, fixed, owner, parked: false });
     return t;
   }
 
@@ -319,6 +334,19 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
         if (parked) t.setSize(2, 2);
         else t.setSize(scaled(size.x, m.scale), scaled(size.y, m.scale));
       }
+    },
+    stats() {
+      let bytes = 0;
+      let parked = 0;
+      for (const [t, m] of targets) {
+        if (m.parked) parked++;
+        const px = t.width * t.height;
+        let b = px * m.bpp * (m.mips ? 4 / 3 : 1);
+        if (m.samples > 0) b += px * m.bpp * m.samples; // multisampled renderbuffer + resolved texture
+        if (m.depth) b += px * 4 * Math.max(1, m.samples);
+        bytes += b;
+      }
+      return { targets: targets.size, parked, bytes };
     },
     dispose() {
       for (const p of [...passes]) p.dispose();

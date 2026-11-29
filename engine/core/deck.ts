@@ -6,11 +6,12 @@
 //
 // "early"/"late" are deck order, so a transition played backwards sees the
 // same A and B with p running 1 -> 0.
+import { formatAddress, parseAddress } from '../dev/address';
 import { builtinTransitions } from '../fx/builtin';
 import { createFx } from '../fx/fx';
 import { TransitionHost } from '../fx/host';
 import { TransitionRegistry, type TransitionDef, type TransitionRef } from '../fx/transition';
-import { createContext, createGfx, type Gfx } from '../gfx/gfx';
+import { createContext, createGfx, type Gfx, type GfxStats } from '../gfx/gfx';
 import { createPost, type PostOptions } from '../gfx/post';
 import { GpuTimer, Quality, type QualityInfo, type QualityOptions } from '../gfx/quality';
 import { createView, type View } from '../gfx/view';
@@ -87,6 +88,30 @@ export interface DeckEvents {
   context: 'lost' | 'restored';
 }
 
+export interface DebugState {
+  /** Frame address of what is on screen (see engine/dev/address.ts). */
+  address: string;
+  paused: boolean;
+  /** Transition progress held by freeze/seek, or null. */
+  frozen: number | null;
+  handoffs: boolean;
+  /** Deck time, seconds. */
+  time: number;
+  scene: { index: number; id: string; beat: number; beats: number; t: number };
+  transition: { name: string; from: string; to: string; q: number; dur: number; reverse: boolean } | null;
+  quality: QualityInfo;
+  /** Number of quality tiers (0 = best); `pinned` = tier held by debug.tier, else null. */
+  tiers: number;
+  pinned: number | null;
+  targets: GfxStats;
+  /**
+   * Every scene: id, title, seconds of each beat (delay + dur), the transition
+   * that brings it on (`enter`) and the one played when going back out of it to
+   * the previous scene (`back`: differs when the enter transition names a reverse ref).
+   */
+  scenes: { id: string; title: string; beats: number[]; enter: string; back: string }[];
+}
+
 export interface Deck {
   readonly events: Emitter<DeckEvents>;
   readonly gfx: Gfx;
@@ -111,6 +136,19 @@ export interface Deck {
     step(seconds: number): void;
     /** Pin a quality tier (0 = best); null resumes automatic choice. */
     tier(tier: number | null): void;
+    /** Stop (true) or resume the logic; frames keep rendering. Navigating resumes it. */
+    pause(on: boolean): void;
+    /**
+     * Go to a frame address — `scene/beat@t` or `from>to@q` (engine/dev/address.ts) —
+     * in fixed steps from a reset, deck time from 0: the same address gives the same frame.
+     * A transition stays held at q until navigation. Pause first for captures.
+     */
+    seek(address: string): Promise<void>;
+    /** Address of what is on screen (exact after seek; nearest reproducible frame in a live show). */
+    address(): string;
+    /** Render one frame now and return the canvas as a data URL (PNG by default). */
+    capture(type?: string): string;
+    state(): DebugState;
   };
   dispose(): void;
 }
@@ -135,6 +173,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (s.id.includes('/')) throw new Error(`scene id "${s.id}" must not contain "/"`);
     ids.add(s.id);
   }
+
+  // Before any shader compiles: dev builds swap edited GLSL into live materials.
+  if (import.meta.env.DEV) (await import('../dev/hot')).installShaderHotReload();
 
   const gl = createContext(canvas);
   if (!gl) {
@@ -190,6 +231,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let black = 0;
   let blackTarget = 0;
   let time = 0;
+  let paused = false;
+  /** th.frozen was set by seek (navigation releases it). */
+  let seekHeld = false;
 
   // ---------- sizing / quality ----------
   // Canvas = CSS size x DPR (capped by maxPixels); render size = canvas x tier scale.
@@ -365,8 +409,16 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   }
 
   // ---------- navigation ----------
+  /** The presenter navigates: leave whatever a dev tool was holding. */
+  const release = () => {
+    paused = false;
+    if (seekHeld) th.frozen = null;
+    seekHeld = false;
+  };
+
   function advance(): void {
     if (busy) return;
+    release();
     if (th.run) {
       th.hurry();
       queued = true;
@@ -385,6 +437,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   function back(): void {
     if (busy) return;
+    release();
     if (th.run) {
       th.hurry();
       queued = false;
@@ -676,7 +729,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (quality.frame(interval, th.run !== null)) applyQuality();
     timer.begin();
     resize();
-    update(dt);
+    if (!paused) update(dt);
     text.flush(textPpu());
     post.setTime(time);
     render();
@@ -720,6 +773,84 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         });
 
 
+  // ---------- frame addresses (dev tools, captures, visual tests) ----------
+  /** Registered id a ref resolves to (unknown names fall back like navigation does). */
+  const refName = (ref: TransitionRef) => registry.def(ref).id;
+  const beatLen = (h: SceneHost, b: number) => (h.def.beats[b]!.delay ?? 0) + h.def.beats[b]!.dur;
+  const sceneIndex = (id: string) => {
+    const i = hosts.findIndex((h) => h.def.id === id);
+    if (i < 0) throw new Error(`unknown scene "${id}"`);
+    return i;
+  };
+  const tick = (dt: number) => {
+    update(dt);
+    text.flush(textPpu());
+  };
+  /** Exactly `seconds` of logic: whole 1/60 s steps, then the remainder. */
+  const stepFixed = (seconds: number) => {
+    const n = Math.floor(seconds * 60 + 1e-6);
+    for (let i = 0; i < n; i++) tick(1 / 60);
+    const rest = seconds - n / 60;
+    if (rest > 1e-6) tick(rest);
+  };
+  /** Make scene `idx` current at `beat` without a transition, deck time 0, then run `t` seconds. */
+  async function place(idx: number, beat: number, t: number): Promise<void> {
+    const h = hosts[idx]!;
+    if (th.run) complete(false);
+    queued = false;
+    await h.init();
+    const prev = hosts[cur];
+    if (prev && prev !== h) {
+      try {
+        prev.inst?.exit?.(prev.state);
+      } catch (err) {
+        console.error(`[deck] scene "${prev.def.id}" exit failed`, err);
+      }
+    }
+    h.park(false);
+    h.reset(beat, false);
+    h.inst!.enter?.(h.state);
+    cur = idx;
+    time = 0;
+    black = blackTarget;
+    th.frozen = null;
+    seekHeld = false;
+    moved();
+    stepFixed(t);
+  }
+
+  async function seek(address: string): Promise<void> {
+    const a = parseAddress(address);
+    if (busy) throw new Error('deck is busy (a scene is loading)');
+    setAuto(false);
+    if (a.kind === 'scene') {
+      const i = sceneIndex(a.scene);
+      const h = hosts[i]!;
+      if (a.beat >= h.state.n) throw new Error(`scene "${a.scene}" has ${h.state.n} beats`);
+      await place(i, a.beat, a.t ?? beatLen(h, a.beat));
+      return;
+    }
+    const from = sceneIndex(a.from);
+    const to = sceneIndex(a.to);
+    if (from === to) throw new Error('a transition needs two different scenes');
+    const reverse = to < from;
+    // The leaving scene as navigation leaves it: at the end of its last beat (going back: its first).
+    const fb = reverse ? 0 : hosts[from]!.state.n - 1;
+    await place(from, fb, beatLen(hosts[from]!, fb));
+    await go(to, { reverse, beat: reverse ? hosts[to]!.state.n - 1 : 0 });
+    const target = a.q * (th.run?.dur ?? 0);
+    while (th.run && th.run.t < target - 1e-9) tick(Math.min(1 / 60, target - th.run.t));
+    th.frozen = th.run ? a.q : null;
+    seekHeld = th.run !== null;
+  }
+
+  function address(): string {
+    const r = th.run;
+    if (r) return formatAddress({ kind: 'transition', from: r.from.def.id, to: r.to.def.id, q: r.q });
+    const h = hosts[Math.max(0, cur)]!;
+    return formatAddress({ kind: 'scene', scene: h.def.id, beat: h.state.beat, t: h.state.since[h.state.beat]! });
+  }
+
   const deck: Deck = {
     events,
     gfx,
@@ -751,6 +882,43 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         quality.pin(t);
         applyQuality();
       },
+      pause(on) {
+        paused = on;
+      },
+      seek,
+      address,
+      capture(type = 'image/png') {
+        resize();
+        text.flush(textPpu());
+        post.setTime(time);
+        render();
+        // same task as the draw: the drawing buffer is still intact
+        return canvas.toDataURL(type);
+      },
+      state() {
+        const r = th.run;
+        const h = r ? r.to : hosts[Math.max(0, cur)]!;
+        return {
+          address: address(),
+          paused,
+          frozen: th.frozen,
+          handoffs: th.handoffs,
+          time,
+          scene: { index: h.index, id: h.def.id, beat: h.state.beat, beats: h.state.n, t: h.state.since[h.state.beat]! },
+          transition: r ? { name: r.def.id, from: r.from.def.id, to: r.to.def.id, q: r.q, dur: r.dur, reverse: r.reverse } : null,
+          quality: quality.info(),
+          tiers: quality.tiers.length,
+          pinned: pinnedTier,
+          targets: gfx.stats(),
+          scenes: hosts.map((x) => ({
+            id: x.def.id,
+            title: x.def.title ?? x.def.id,
+            beats: x.def.beats.map((_, b) => beatLen(x, b)),
+            enter: refName(x.def.enter ?? defaultTransition),
+            back: refName(th.reverseRef(x.def.enter ?? defaultTransition) ?? x.def.enter ?? defaultTransition),
+          })),
+        };
+      },
     },
     dispose() {
       stopLoop();
@@ -767,6 +935,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       gfx.dispose();
     },
   };
-  if (import.meta.env.DEV) (window as unknown as { __deck: Deck }).__deck = deck;
+  // Dev builds, or any build opened with ?debug (captures and visual tests drive built files).
+  if (import.meta.env.DEV || new URLSearchParams(location.search).has('debug')) {
+    (window as unknown as { __deck: Deck }).__deck = deck;
+  }
+  if (import.meta.env.DEV) {
+    const { mountHud } = await import('../dev/hud');
+    mountHud(deck, { show: new URLSearchParams(location.search).has('dev') });
+  }
   return deck;
 }

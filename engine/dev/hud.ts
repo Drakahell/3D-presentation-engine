@@ -1,0 +1,249 @@
+// Dev HUD (dev builds only; ` toggles it, ?dev shows it at start).
+//
+//   stats       scene / beat / time, frame and GPU ms, quality tier, targets and memory
+//   timeline    the current scene's beats; drag to scrub (seek + pause)
+//   transition  pick a neighbour pair and direction, drag q to scrub it
+//   controls    pause, +1 frame, handoffs on/off, quality tier, copy the frame address
+//
+// Every scrub goes through deck.debug.seek, so what you see is exactly what
+// `npm run capture -- <deck> "<address>"` renders.
+import type { DebugState, Deck } from '../core/deck';
+import { onShaderReload } from './hot';
+
+const CSS = `
+#deck-hud{position:fixed;left:10px;top:10px;z-index:10;width:480px;padding:10px 12px;border-radius:8px;
+  background:rgba(9,11,17,.86);color:#d9deea;font:12px/1.45 ui-monospace,Consolas,monospace;
+  box-shadow:0 4px 24px rgba(0,0,0,.4);user-select:none;backdrop-filter:blur(6px)}
+#deck-hud[hidden]{display:none}
+#deck-hud .row{display:flex;gap:8px;align-items:center;margin:3px 0;flex-wrap:wrap}
+#deck-hud .dim{color:#8a91a6}
+#deck-hud .hot{color:#ffc27a}
+#deck-hud .err{color:#ff7a7a}
+#deck-hud .bar{position:relative;height:22px;display:flex;gap:2px;margin:6px 0 2px;cursor:ew-resize}
+#deck-hud .seg{position:relative;flex:1 1 0;background:#1e2433;border-radius:3px;overflow:hidden}
+#deck-hud .seg.on{background:#2a3350}
+#deck-hud .seg span{position:absolute;left:4px;top:3px;color:#8a91a6;pointer-events:none}
+#deck-hud .fill{position:absolute;left:0;top:0;bottom:0;background:#3d5bd9;opacity:.55;pointer-events:none}
+#deck-hud button,#deck-hud select{font:inherit;color:#d9deea;background:#1e2433;border:1px solid #333c52;
+  border-radius:4px;padding:2px 7px;cursor:pointer}
+#deck-hud button:hover,#deck-hud select:hover{border-color:#5b6d9f}
+#deck-hud button.on{background:#2f4ba8;border-color:#5b78d9}
+#deck-hud input[type=range]{flex:1;accent-color:#5b78d9}
+#deck-hud code{color:#9fe3c1;word-break:break-all}
+`;
+
+export function mountHud(deck: Deck, { show = false } = {}): () => void {
+  const style = document.createElement('style');
+  style.textContent = CSS;
+  document.head.appendChild(style);
+  const root = document.createElement('div');
+  root.id = 'deck-hud';
+  root.dataset.deckHud = '';
+  root.hidden = !show;
+  root.innerHTML = `
+    <div class="row"><b data-k="scene"></b><span class="dim" data-k="beat"></span></div>
+    <div class="row dim" data-k="perf"></div>
+    <div class="row dim" data-k="mem"></div>
+    <div class="row" data-k="trans"></div>
+    <div class="bar" data-k="bar"></div>
+    <div class="row">
+      <select data-k="pair" title="transition to scrub"></select>
+      <input type="range" data-k="q" min="0" max="1" step="0.001" value="0" title="transition progress q">
+      <span data-k="qv" class="dim">q</span>
+    </div>
+    <div class="row">
+      <button data-k="pause" title="pause logic (space still navigates)">pause</button>
+      <button data-k="frame" title="one 1/60 s step">+1f</button>
+      <button data-k="handoff" title="scene handoff data on/off (off = fallbacks)">handoff</button>
+      <select data-k="tier" title="quality tier"></select>
+      <button data-k="copy" title="copy the frame address">copy address</button>
+    </div>
+    <div class="row"><code data-k="addr"></code></div>
+    <div class="row" data-k="msg"></div>`;
+  document.body.appendChild(root);
+  const el = (k: string) => root.querySelector<HTMLElement>(`[data-k="${k}"]`)!;
+  const bar = el('bar');
+  const pair = el('pair') as HTMLSelectElement;
+  const q = el('q') as HTMLInputElement;
+  const tier = el('tier') as HTMLSelectElement;
+  const deckName = (import.meta.env.VITE_DECK as string | undefined) ?? '<deck>';
+
+  // --- seeks are async: run one at a time, always the latest wish
+  let pending: string | null = null;
+  let seeking = false;
+  const want = async (address: string) => {
+    pending = address;
+    if (seeking) return;
+    seeking = true;
+    while (pending !== null) {
+      const a = pending;
+      pending = null;
+      try {
+        deck.debug.pause(true);
+        await deck.debug.seek(a);
+        msg('');
+      } catch (err) {
+        msg(String((err as Error).message ?? err), 'err');
+      }
+    }
+    seeking = false;
+  };
+
+  let msgTimer = 0;
+  const msg = (text: string, cls = 'dim') => {
+    const m = el('msg');
+    m.className = `row ${cls}`;
+    m.textContent = text;
+    clearTimeout(msgTimer);
+    if (text) msgTimer = window.setTimeout(() => (m.textContent = ''), 4000);
+  };
+
+  // --- scene timeline
+  let st: DebugState = deck.debug.state();
+  let segKey = '';
+  const buildBar = () => {
+    const sc = st.scenes[st.scene.index]!;
+    const key = `${sc.id}:${sc.beats.join(',')}`;
+    if (key === segKey) return;
+    segKey = key;
+    bar.innerHTML = sc.beats.map((len, i) => `<div class="seg" style="flex-grow:${Math.max(0.3, len)}"><div class="fill"></div><span>${i + 1}</span></div>`).join('');
+  };
+  const scrubBar = (e: PointerEvent) => {
+    const segs = [...bar.children] as HTMLElement[];
+    const sc = st.scenes[st.scene.index]!;
+    for (let i = 0; i < segs.length; i++) {
+      const r = segs[i]!.getBoundingClientRect();
+      if (e.clientX <= r.right + 1 || i === segs.length - 1) {
+        const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        void want(`${sc.id}/${i + 1}@${(f * sc.beats[i]!).toFixed(3)}`);
+        return;
+      }
+    }
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    bar.setPointerCapture(e.pointerId);
+    scrubBar(e);
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (bar.hasPointerCapture(e.pointerId)) scrubBar(e);
+  });
+
+  // --- transition scrubber: neighbour pairs, both directions
+  let pairKey = '';
+  const buildPairs = () => {
+    const i = st.scene.index;
+    const opts: [string, string][] = [];
+    const add = (a: number, b: number) => {
+      const A = st.scenes[a];
+      const B = st.scenes[b];
+      if (!A || !B) return;
+      // forward: the later scene's enter transition; back: what leaving it backwards plays
+      const later = st.scenes[Math.max(a, b)]!;
+      const name = b < a ? later.back : later.enter;
+      opts.push([`${A.id}>${B.id}`, `${A.id} → ${B.id} (${name}${b < a ? ', back' : ''})`]);
+    };
+    add(i - 1, i);
+    add(i, i + 1);
+    add(i, i - 1);
+    add(i + 1, i);
+    const key = opts.map((o) => o[0]).join('|');
+    if (key === pairKey) return;
+    pairKey = key;
+    const keep = pair.value;
+    pair.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+    if (opts.some((o) => o[0] === keep)) pair.value = keep;
+  };
+  const scrubPair = () => void want(`${pair.value}@${Number(q.value).toFixed(4)}`);
+  q.addEventListener('input', scrubPair);
+  pair.addEventListener('change', scrubPair);
+
+  // --- controls
+  el('pause').addEventListener('click', () => deck.debug.pause(!st.paused));
+  el('frame').addEventListener('click', () => {
+    deck.debug.pause(true);
+    deck.debug.step(1 / 60);
+  });
+  el('handoff').addEventListener('click', () => deck.debug.handoff(!st.handoffs));
+  tier.addEventListener('change', () => deck.debug.tier(tier.value === 'auto' ? null : Number(tier.value)));
+  el('copy').addEventListener('click', () => {
+    const a = deck.debug.address();
+    void navigator.clipboard?.writeText(a).then(
+      () => msg(`copied — npm run capture -- ${deckName} "${a}"`),
+      () => msg('clipboard unavailable', 'err'),
+    );
+  });
+
+  const offReload = onShaderReload((file) => msg(`↻ ${file}`, 'hot'));
+
+  // Give the keyboard back to the deck after using a control: otherwise Space
+  // would press the focused button and arrows would move the slider instead of
+  // navigating (deck input ignores keys aimed at form controls).
+  const release = () => {
+    const a = document.activeElement;
+    if (a instanceof HTMLElement && root.contains(a)) a.blur();
+  };
+  root.addEventListener('click', (e) => {
+    if ((e.target as Element).closest('button')) release();
+  });
+  q.addEventListener('pointerup', release);
+  q.addEventListener('change', release);
+  pair.addEventListener('change', release);
+  tier.addEventListener('change', release);
+
+  // --- refresh ~12 times a second
+  let raf = 0;
+  let last = 0;
+  const refresh = (now: number) => {
+    raf = requestAnimationFrame(refresh);
+    if (root.hidden || now - last < 80) return;
+    last = now;
+    st = deck.debug.state();
+    const s = st.scene;
+    const qi = st.quality;
+    el('scene').textContent = `#${s.index + 1}/${st.scenes.length} ${s.id}`;
+    el('beat').textContent = `beat ${s.beat + 1}/${s.beats} · t ${s.t.toFixed(2)} s · deck ${st.time.toFixed(1)} s`;
+    el('perf').textContent =
+      `${(1000 / Math.max(1, qi.frameMs)).toFixed(0)} fps · ${qi.frameMs.toFixed(1)} ms · gpu ${qi.gpuMs?.toFixed(1) ?? '–'} ms` +
+      ` · tier ${qi.tier} ×${qi.scale} d${qi.detail}${qi.capMs ? ` · cap ${qi.capMs.toFixed(0)} ms` : ''}`;
+    const t = st.targets;
+    el('mem').textContent = `targets ${t.targets} (${t.parked} parked) · ~${(t.bytes / 2 ** 20).toFixed(0)} MB`;
+    const tr = st.transition;
+    el('trans').innerHTML = tr
+      ? `<span class="hot">${tr.name}</span> ${tr.from} → ${tr.to}${tr.reverse ? ' (back)' : ''} · q ${tr.q.toFixed(3)} / ${tr.dur.toFixed(2)} s${st.frozen !== null ? ' · held' : ''}`
+      : '<span class="dim">no transition</span>';
+    buildBar();
+    const sc = st.scenes[s.index]!;
+    [...bar.children].forEach((seg, i) => {
+      const f = i < s.beat ? 1 : i > s.beat ? 0 : Math.min(1, s.t / Math.max(1e-3, sc.beats[i]!));
+      (seg.firstElementChild as HTMLElement).style.width = `${(f * 100).toFixed(1)}%`;
+      seg.classList.toggle('on', i === s.beat);
+    });
+    buildPairs();
+    if (tr && document.activeElement !== q) q.value = String(tr.q);
+    el('qv').textContent = `q ${Number(q.value).toFixed(3)}`;
+    el('pause').textContent = st.paused ? 'play' : 'pause';
+    el('pause').classList.toggle('on', st.paused);
+    el('handoff').classList.toggle('on', st.handoffs);
+    if (tier.options.length !== st.tiers + 1) {
+      tier.innerHTML = `<option value="auto">tier auto</option>` + Array.from({ length: st.tiers }, (_, i) => `<option value="${i}">tier ${i}</option>`).join('');
+    }
+    if (document.activeElement !== tier) tier.value = st.pinned === null ? 'auto' : String(st.pinned);
+    el('addr').textContent = st.address;
+  };
+  raf = requestAnimationFrame(refresh);
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.code !== 'Backquote' || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    root.hidden = !root.hidden;
+  };
+  window.addEventListener('keydown', onKey);
+
+  return () => {
+    cancelAnimationFrame(raf);
+    window.removeEventListener('keydown', onKey);
+    offReload();
+    root.remove();
+    style.remove();
+  };
+}

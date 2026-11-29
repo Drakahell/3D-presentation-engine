@@ -17,6 +17,7 @@ if (!/^[a-z0-9][a-z0-9-]*$/.test(deck) || !existsSync(resolve(repo, 'decks', dec
 }
 
 process.env.DECK = deck;
+process.env.VITE_DECK = deck; // import.meta.env.VITE_DECK (dev HUD shows capture commands)
 const { createServer, build } = await import('vite');
 const configFile = resolve(repo, 'vite.config.ts');
 

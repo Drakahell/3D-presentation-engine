@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node tools/cli.mjs dev",
     "build": "node tools/cli.mjs build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "capture": "node tools/capture.mjs",
+    "test:visual": "node tools/capture.mjs --test"
   },
   "dependencies": {
     "three": "0.187.0"
@@ -14,6 +16,7 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "@types/three": "0.187.0",
+    "playwright-core": "1.65.1",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vite-plugin-singlefile": "2.3.4"

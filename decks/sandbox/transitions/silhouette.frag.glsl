@@ -1,6 +1,7 @@
 // Silhouette: B opens inside A's object mask, then the opening grows over the frame.
 #include "color"
 #include "noise"
+#include "filter"
 
 uniform sampler2D tA, tB, tNear, tFar;
 uniform float uHasMask;
@@ -16,8 +17,9 @@ void main() {
   // Field: ~1 inside the object, falling off around it, a gentle slope over the whole frame
   float field;
   if (uHasMask > .5) {
-    float near = texture(tNear, vUv).r;
-    float far = texture(tFar, vUv).r;
+    // bicubic: the low-resolution fields upsample without texel creases (no stair-stepped seam)
+    float near = textureBicubic(tNear, vUv).r;
+    float far = textureBicubic(tFar, vUv).r;
     field = .62 * near + .38 * min(1., far * 1.6);
   } else {
     // fallback: an organic blob in the middle of the frame

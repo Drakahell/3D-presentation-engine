@@ -1,0 +1,29 @@
+{
+  "size": [640, 360],
+  "tolerance": 0.03,
+  "maxDiff": 0.002,
+  "frames": [
+    "lattice/1@1.2",
+    "lattice/3",
+    "orbits/2@1.4",
+    "orbits/3",
+    "prism/2@1.1",
+    "prism/3",
+    "type/1@0.8",
+    "type/3@1.2",
+    "type/4",
+    "abyss/1@1.5",
+    "abyss/3",
+    "ember/2",
+    "ember/3",
+    "lattice>orbits@0.4",
+    "orbits>lattice@0.5",
+    "orbits>prism@0.5",
+    "prism>type@0.35",
+    "prism>type@0.7",
+    "type>prism@0.5",
+    "type>abyss@0.3",
+    "abyss>type@0.4",
+    "abyss>ember@0.5"
+  ]
+}

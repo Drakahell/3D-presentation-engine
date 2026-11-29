@@ -37,7 +37,13 @@ export function glsl({ libDir }: GlslOptions): Plugin {
       for (const dep of seen) if (dep !== file) this.addWatchFile(dep);
 
       const out = minify ? strip(src) : src;
-      return { code: `export default ${JSON.stringify(out)};`, map: null };
+      let code = `const src = ${JSON.stringify(out)};\nexport default src;\n`;
+      if (!minify) {
+        // Dev: accept edits in place; engine/dev/hot.ts swaps the source in every live material.
+        const name = JSON.stringify(relative(process.cwd(), file).replace(/\\/g, '/'));
+        code += `if (import.meta.hot) import.meta.hot.accept((m) => { if (m) globalThis.__glslHot?.(${name}, src, m.default); });\n`;
+      }
+      return { code, map: null };
     },
   };
 }
