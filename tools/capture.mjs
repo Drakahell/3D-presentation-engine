@@ -24,27 +24,13 @@
 // changes in the deck, engine and tools: a half-edited tree explains most diffs.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { relative, resolve } from 'node:path';
+import { buildDeck, checkDeck, fail, fileUrl, launch, parseArgs, repo, trapErrors, waitForDeck, watchErrors } from './browser.mjs';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const argv = process.argv.slice(2);
-const flags = new Map();
-const positional = [];
-for (let i = 0; i < argv.length; i++) {
-  const a = argv[i];
-  if (!a.startsWith('--')) positional.push(a);
-  else if (['--out', '--size', '--browser', '--only'].includes(a)) flags.set(a, argv[++i]);
-  else flags.set(a, true);
-}
+const { flags, positional } = parseArgs(process.argv.slice(2), ['--out', '--size', '--browser', '--only']);
 const test = flags.has('--test');
 const [deck = 'sandbox', ...addresses] = positional;
-
-const fail = (msg) => {
-  console.error(msg);
-  process.exit(1);
-};
-if (!/^[a-z0-9][a-z0-9-]*$/.test(deck) || !existsSync(resolve(repo, 'decks', deck, 'index.html'))) fail(`deck "${deck}" not found`);
+checkDeck(deck);
 
 /** File name for an address: orbits/2@1.4 -> orbits_2@1.4, a>b@0.5 -> a-to-b@0.5 */
 const fileName = (addr) => addr.replace(/>/g, '-to-').replace(/[/\\:*?"<>|]/g, '_');
@@ -75,57 +61,19 @@ if (flags.has('--size')) {
 }
 
 // ---------- build ----------
-const html = resolve(repo, 'dist', `${deck}.html`);
-if (!flags.has('--no-build')) {
-  const r = spawnSync(process.execPath, [resolve(repo, 'tools', 'cli.mjs'), 'build', deck], { cwd: repo, stdio: ['ignore', 'ignore', 'inherit'] });
-  if (r.status !== 0) fail('build failed');
-}
-if (!existsSync(html)) fail(`${relative(repo, html)} missing (build first)`);
+const html = buildDeck(deck, flags);
 
 // ---------- browser ----------
-const { chromium } = await import('playwright-core');
-const args = flags.has('--gpu')
-  ? ['--enable-gpu', '--ignore-gpu-blocklist']
-  : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--use-gl=angle'];
-const wanted = flags.get('--browser') ?? 'msedge';
-let browser;
-for (const channel of [wanted, ...['msedge', 'chrome'].filter((c) => c !== wanted)]) {
-  try {
-    browser = await chromium.launch({ channel, headless: true, args });
-    break;
-  } catch (err) {
-    if (channel === wanted) console.warn(`[capture] ${channel} unavailable (${String(err.message).split('\n')[0]})`);
-  }
-}
-if (!browser) fail('no Edge or Chrome found for playwright-core');
-
+const browser = await launch({ gpu: flags.has('--gpu'), browser: flags.get('--browser') });
 const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1 });
 const problems = [];
-page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') problems.push(`console: ${m.text()}`);
-});
+watchErrors(page, problems);
 
 const t0 = Date.now();
-// Remember the first uncaught error so a deck that crashes while loading fails at once.
-await page.addInitScript(() => {
-  window.__deckError = null;
-  window.addEventListener('error', (e) => (window.__deckError ??= String(e.message)));
-  window.addEventListener('unhandledrejection', (e) => (window.__deckError ??= String(e.reason?.message ?? e.reason)));
-});
-await page.goto(`${pathToFileURL(html).href}?debug`);
+await trapErrors(page);
+await page.goto(fileUrl(html, '?debug'));
 // Ready, or the deck gave up (fallback message, uncaught error): fail at once instead of timing out.
-const started = await page.waitForFunction(
-  () =>
-    window.__deck
-      ? 'ok'
-      : window.__deckError
-        ? `error: ${window.__deckError}`
-        : (document.querySelector('[role="alert"]')?.textContent ?? null),
-  null,
-  { timeout: 300_000, polling: 250 },
-);
-const startState = await started.jsonValue();
+const startState = await waitForDeck(page);
 if (startState !== 'ok') {
   await browser.close();
   fail(`[capture] the deck did not start: ${startState}`);

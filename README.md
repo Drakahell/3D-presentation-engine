@@ -8,11 +8,13 @@ Engine for cinematic single-file WebGL2 presentations. Architecture and roadmap:
 npm install
 npm run dev -- sandbox      # dev server on http://localhost:5173, reloads on .ts/.glsl edits
 npm run build -- sandbox    # -> dist/sandbox.html, one self-contained offline file
+npm run build -- sandbox --stills   # + a still image of every beat for browsers without WebGL (~1 MB for the sandbox)
 npm run typecheck
 node tools/serve-dist.mjs   # serve dist/ on http://localhost:4173 to check built files
 npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captures/
 npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
 npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
+npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
 ```
 
 The deck name is a folder in `decks/`; `sandbox` is the default.
@@ -34,10 +36,11 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
   audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
   shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling)
-  ui/                DOM fallback, loading screen
+  ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
+                     runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
   dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, audio/, assets/
-tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, audio test
+tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio and show tests
 tests/visual/<deck>/ frames.json + baseline PNGs
 tests/audio/<deck>.json  stored hashes of every sound take (npm run test:audio)
 ```
@@ -186,7 +189,8 @@ create({ gfx, post }) {
 - Captures: the start tier depends on the machine, so pin it (`debug.tier(0)`, or
   `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
-Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black, M mute.
+Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black, M mute,
+O overview, P presenter window, H help (see Presenting).
 Dev console: `__deck.debug.seek('orbits/2@1.4')`, `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
 `__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
@@ -195,6 +199,43 @@ steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `
 so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
 rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.
+
+## Presenting
+
+Press **P** in the show: a presenter window opens (the same file with `?presenter`; it runs no WebGL and
+no sound). It shows a live picture of the show, the next beat or slide, the notes of the current beat
+(`SceneDef.notes`, one string per beat; A− / A+ size, remembered), beat dots, every slide as a clickable
+strip, a talk timer (starts with the first slide change; click or T pauses it, reset), the clock and the
+auto / black / mute state. Its keys and buttons drive the show; the show's keys update it. It reconnects
+by itself after either window reloads; a window opened by hand with `?presenter` connects too (same
+browser). The link is a BroadcastChannel plus direct postMessage from same-origin windows (`engine/ui/link.ts`).
+A presenter window follows one show only — the window that opened it, else the first it finds — and warns
+when another show window of the deck is open (a forgotten tab); its commands reach only that show, and
+none are taken while the show is still loading.
+
+- **Second monitor:** open the deck, press P, then F in the show. With the presenter window on the same
+  monitor, F sends the show full screen to another monitor (Window Management API in Chrome / Edge; the
+  browser asks once, and if that question used up the key press, F again does it). Elsewhere F is plain
+  full screen on the show's monitor. The display is kept awake while the show is visible (Wake Lock).
+- **Overview (O):** every slide as its runtime thumbnail; arrows / 1–9 / Home / End choose, Enter or a
+  click jumps, Escape closes. Auto mode waits while it (or the help, H) is open.
+- **Thumbnails** are taken while the deck warms up (each beat's end is rendered then anyway): 320×180
+  JPEG of the 1920×1080 safe frame; beats warm-up could not picture (tiny window while loading,
+  `warm: 'near'`) are taken the first time the beat is complete on screen. `deck.thumbnail(scene, beat?)`.
+- **Auto mode (A):** each beat rests `hold` seconds (beat's own, else `auto.hold`, default 3) after it
+  finishes. `createDeck({ auto: { hold, loop, start } })`, or `?auto` / `?loop` in the URL for a kiosk.
+- **Reduced motion:** with `prefers-reduced-motion: reduce` every transition is replaced by its `calm`
+  ref (`TransitionDef.calm`, default `'fade'`; `false` keeps it) and scenes see `s.reduced` to calm their
+  own camera moves. `reducedMotion: true | false | 'auto'`, `?motion=reduce|full`. Seeks and visual tests
+  are not affected.
+- **No WebGL 2:** the deck shows still images of each beat (built with `--stills`: every beat rendered
+  headless at 1280×720 as WebP, `--stills-size`, `--stills-quality`) with the same keys and hash; N shows
+  the notes. Without stills, a title card per beat. `createDeck` resolves to null then (and in a presenter window).
+- **Context lost for good:** if a lost WebGL context is not back within `lostFallback` seconds (default 4),
+  the still images (or the runtime thumbnails) take over at the same beat; navigation, the presenter
+  window and the hash keep working, and when the context returns the show continues where the stills are.
+- `createDeck({ ui: { overview, help, presenter, toasts, mirror: { fps, width } } })` switches parts off
+  (`ui: false`: none); `title` names the deck in the presenter window (default `document.title`).
 
 ## Sound
 
@@ -267,6 +308,12 @@ pin a tier, copy the address for `npm run capture`. After a click the HUD gives 
 uses it (also through `#include`) and recompiles it; position, state and targets stay. A compile error is
 logged by three and that material draws nothing until the next save. Editing `.ts` still reloads the page
 (the hash keeps scene and beat).
+
+**Show test** (`npm run test:show -- <deck>`): builds with stills and rehearses in headless Edge — presenter
+window (connects, mirrors, notes, controls both ways, either window reloaded, presses while the show loads,
+a second show tab, opened by hand), overview, help, black, auto,
+reduced motion, a lost context taken over by stills and restored at their position, every beat walked
+with the keyboard, and a browser started without WebGL. Any error the pages log fails it (1–2 min).
 
 **Captures and visual tests** drive the built single file (`dist/<deck>.html?debug` exposes `__deck` in any
 build) in headless Edge (Chrome as fallback) via `playwright-core`; no browser download. By default WebGL

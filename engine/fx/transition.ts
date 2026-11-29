@@ -98,6 +98,11 @@ export interface TransitionDef {
    * Windows map p: `{ exit: [0, 0.6], enter: [0.4, 1] }`.
    */
   linked?: boolean | { exit?: Window; enter?: Window };
+  /**
+   * Used instead of this transition when the viewer asked for less motion
+   * (prefers-reduced-motion): another ref, or false to keep this one (default 'fade').
+   */
+  calm?: TransitionRef | false;
   /** Speed-up when the presenter presses again during the run (default 3.5). */
   hurry?: number;
   needs?: readonly TransitionNeed[];

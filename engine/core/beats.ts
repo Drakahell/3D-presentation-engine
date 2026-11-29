@@ -56,6 +56,12 @@ export interface SceneState {
   dir: 1 | -1;
   /** Render quality hint, 1 = full. */
   quality: number;
+  /**
+   * The viewer asked for less motion (prefers-reduced-motion, or the deck's
+   * reducedMotion option). Transitions already become fades; a scene may also
+   * calm its own camera moves, shakes and flashes.
+   */
+  reduced: boolean;
   pointer: PointerState;
   /** Eased 0..1 over seconds t0..t1 of a beat's timeline. */
   k(beat: number, t0: number, t1: number, e?: Ease): number;
@@ -90,6 +96,7 @@ export function createState(beats: BeatDef[], pointer: PointerState): SceneState
     exit: 0,
     dir: 1,
     quality: 1,
+    reduced: false,
     pointer,
     _fired: beats.map((b) => new Array<boolean>(b.cues?.length ?? 0).fill(false)),
     k(beat, t0, t1, e) {

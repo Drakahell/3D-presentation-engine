@@ -149,15 +149,17 @@ export class SceneHost {
   /**
    * Warm-up: run update + render once per beat (each beat complete) so every
    * program and target the scene uses exists before it is shown. Leaves the
-   * scene reset to beat 0. `beforeRender` runs between update and render.
+   * scene reset to beat 0. `beforeRender` runs between update and render,
+   * `afterRender(beat)` once the beat's frame is in `out` (thumbnails).
    */
-  warm(out: RenderTarget, beforeRender: () => void): void {
+  warm(out: RenderTarget, beforeRender: () => void, afterRender?: (beat: number) => void): void {
     if (!this.inst) return;
     for (let b = 0; b < this.state.n; b++) {
       resetState(this.state, b, true);
       this.guard('update', () => this.inst!.update?.(this.state));
       beforeRender();
       this.render(out);
+      if (!this.failed) afterRender?.(b);
     }
     resetState(this.state, 0, false);
   }

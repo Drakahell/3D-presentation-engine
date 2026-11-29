@@ -8,6 +8,7 @@ export const cut: TransitionDef = {
   id: 'cut',
   dur: 0,
   linked: false,
+  calm: false,
   create: ({ gfx }) => ({
     render: ({ A, B, p, out }) => gfx.copy(p < 0.5 ? A : B, out),
   }),
@@ -17,6 +18,7 @@ export const cut: TransitionDef = {
 export const fade: TransitionDef = {
   id: 'fade',
   dur: 0.8,
+  calm: false,
   create({ gfx }) {
     const pass = gfx.pass(fadeFrag, { tA: null, tB: null, p: 0 });
     return {

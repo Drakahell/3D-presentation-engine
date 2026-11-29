@@ -12,14 +12,17 @@ import { builtinTransitions } from '../fx/builtin';
 import { createFx } from '../fx/fx';
 import { TransitionHost } from '../fx/host';
 import { TransitionRegistry, type TransitionDef, type TransitionRef } from '../fx/transition';
-import { createContext, createGfx, type Gfx, type GfxStats } from '../gfx/gfx';
+import { createContext, createGfx, type Gfx, type GfxStats, type RenderTarget } from '../gfx/gfx';
 import { createPost, type PostOptions } from '../gfx/post';
 import { GpuTimer, Quality, type QualityInfo, type QualityOptions } from '../gfx/quality';
 import { createView, type View } from '../gfx/view';
 import type { FontOptions } from '../text/fonts';
 import { createText, type Text } from '../text/text';
-import { showFallback } from '../ui/fallback';
 import { defaultLoader, type Loader } from '../ui/loader';
+import { keepAwake, toggleFullscreen } from '../ui/screens';
+import { ShowUi, type UiOptions } from '../ui/show';
+import { embeddedStills, showStills, type StillsViewer } from '../ui/stills';
+import { thumbKey, Thumbs } from '../ui/thumbs';
 import type { PointerState } from './beats';
 import { Emitter } from './events';
 import { attachInput } from './input';
@@ -67,6 +70,27 @@ export interface DeckOptions {
    * Off with false, `?audio=off`, or in headless runs (webdriver; `?audio=on` overrides).
    */
   audio?: AudioOptions | false;
+  /** Deck title for the presenter window and the overview (default: document.title). */
+  title?: string;
+  /** Overview, help, notices and presenter windows (engine/ui/show.ts); false: none of them. */
+  ui?: UiOptions | false;
+  /**
+   * Auto mode (A): `hold` = seconds to rest after a beat when the beat has no
+   * `hold` (default 3); `loop` = start over after the last beat instead of
+   * stopping; `start` = begin in auto mode. `?auto` and `?loop` in the URL do the same.
+   */
+  auto?: { hold?: number; loop?: boolean; start?: boolean };
+  /**
+   * Less motion: transitions become their `calm` ref ('fade' by default) and
+   * scenes see `s.reduced`. 'auto' (default) follows prefers-reduced-motion;
+   * `?motion=reduce` / `?motion=full` override it.
+   */
+  reducedMotion?: 'auto' | boolean;
+  /**
+   * Seconds a lost WebGL context may stay lost before the show switches to
+   * still images (it switches back when the context returns); false: never (default 4).
+   */
+  lostFallback?: number | false;
 }
 
 export interface DeckAudio {
@@ -94,6 +118,8 @@ export interface DeckInfo {
   notes: string;
   transitioning: boolean;
   auto: boolean;
+  /** Transitions are calmed (reduced motion). */
+  reduced: boolean;
 }
 
 export interface DeckEvents {
@@ -109,6 +135,10 @@ export interface DeckEvents {
   /** The quality tier changed (dynamic resolution). */
   quality: QualityInfo;
   context: 'lost' | 'restored';
+  /** Reduced motion turned on or off. */
+  motion: { reduced: boolean };
+  /** The still-image fallback took over (context lost too long) or handed back. */
+  fallback: boolean;
 }
 
 export interface DebugState {
@@ -128,6 +158,8 @@ export interface DebugState {
   pinned: number | null;
   targets: GfxStats;
   audio: AudioState;
+  /** Thumbnails made so far, presenter window connected, overview or help open, stills fallback on. */
+  ui: { thumbs: number; presenter: boolean; modal: boolean; fallback: boolean };
   /**
    * Every scene: id, title, seconds of each beat (delay + dur), the transition
    * that brings it on (`enter`) and the one played when going back out of it to
@@ -148,6 +180,12 @@ export interface Deck {
   jump(target: string | number, beat?: number): Promise<void>;
   setAuto(on: boolean): void;
   toggleBlack(): void;
+  /** Open (true), close (false) or toggle the slide overview. */
+  overview(on?: boolean): void;
+  /** Open the presenter window (call from a user gesture, or the browser blocks the pop-up). */
+  presenter(): void;
+  /** Object URL of the runtime thumbnail of a scene (id or index) at the end of a beat (default: its last), or null. */
+  thumbnail(scene: string | number, beat?: number): string | null;
   info(): DeckInfo;
   /** Current quality tier and frame timing. */
   quality(): QualityInfo;
@@ -171,8 +209,8 @@ export interface Deck {
     seek(address: string): Promise<void>;
     /** Address of what is on screen (exact after seek; nearest reproducible frame in a live show). */
     address(): string;
-    /** Render one frame now and return the canvas as a data URL (PNG by default). */
-    capture(type?: string): string;
+    /** Render one frame now and return the canvas as a data URL (PNG by default; `quality` 0..1 for JPEG / WebP). */
+    capture(type?: string, quality?: number): string;
     state(): DebugState;
   };
   dispose(): void;
@@ -184,11 +222,19 @@ interface GoOptions {
   use?: TransitionRef;
 }
 
-const NO_WEBGL2 =
-  'This presentation needs WebGL 2. Open it in a current Chrome, Edge, Safari or Firefox on a computer.';
+const NO_WEBGL2 = 'This browser cannot run the presentation (no WebGL 2): showing still images. Use a current Chrome, Edge, Safari or Firefox for the full show.';
+const NO_WEBGL2_NO_STILLS =
+  'This browser cannot run the presentation (no WebGL 2). Open it in a current Chrome, Edge, Safari or Firefox on a computer.';
+const LOST =
+  'The graphics card stopped responding: showing still images until it is back. Navigation keeps working.';
 const DEFAULT_HOLD = 3;
 const HASH = /^#([^/]+)(?:\/(\d+))?$/;
 
+/**
+ * Start the deck in `opts.canvas`. Resolves to null when this window does not
+ * run the show: it is a presenter window (`?presenter`), or there is no WebGL 2
+ * (the still-image fallback is shown instead).
+ */
 export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const { canvas, scenes, maxDpr = 2 } = opts;
   if (!scenes.length) throw new Error('deck has no scenes');
@@ -198,13 +244,32 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (s.id.includes('/')) throw new Error(`scene id "${s.id}" must not contain "/"`);
     ids.add(s.id);
   }
+  const params = new URLSearchParams(location.search);
+  const title = opts.title ?? (document.title || 'Presentation');
+  const uiOpts = opts.ui === false ? null : (opts.ui ?? {});
+
+  // A presenter window: notes, timer and previews from the show over the link; no WebGL, no sound.
+  if (params.has('presenter') && uiOpts && uiOpts.presenter !== false) {
+    const { mountPresenter } = await import('../ui/presenter');
+    mountPresenter({ scenes, title });
+    return null;
+  }
 
   // Before any shader compiles: dev builds swap edited GLSL into live materials.
   if (import.meta.env.DEV) (await import('../dev/hot')).installShaderHotReload();
 
+  // Built-in stills (up to megabytes of JSON) are read only when a fallback needs them.
+  let stillsCache: Map<string, string> | null | undefined;
+  const stillsImages = () => (stillsCache === undefined ? (stillsCache = embeddedStills()) : stillsCache);
   const gl = createContext(canvas);
   if (!gl) {
-    showFallback(NO_WEBGL2);
+    canvas.style.display = 'none';
+    showStills({
+      scenes,
+      image: (i, b) => stillsImages()?.get(`${scenes[i]!.id}/${b}`) ?? null,
+      message: stillsImages() ? NO_WEBGL2 : NO_WEBGL2_NO_STILLS,
+      hash: opts.hash,
+    });
     return null;
   }
 
@@ -229,6 +294,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     fx: (owner) => createFx(gfx.scoped(owner), view),
   });
   const th = new TransitionHost(registry, gfx, view);
+  const thumbs = new Thumbs(gfx, view);
+  /** Warm-up renders every beat's end anyway: keep a thumbnail of each. */
+  const snap = (h: SceneHost, from: RenderTarget) => (b: number) => thumbs.capture(from, thumbKey(h.index, b));
   const defaultTransition: TransitionRef = opts.defaultTransition ?? 'fade';
   const pointer: PointerState = { x: 960, y: 540, down: false };
   const audio = new AudioEngine(opts.audio, (s) => events.emit('audio', s));
@@ -275,6 +343,26 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let paused = false;
   /** th.frozen was set by seek (navigation releases it). */
   let seekHeld = false;
+  const autoHold = opts.auto?.hold ?? DEFAULT_HOLD;
+  const autoLoop = opts.auto?.loop ?? params.has('loop');
+  /** Show-window UI (overview, help, notices, presenter link); created once the show runs. */
+  let ui: ShowUi | null = null;
+  /** Still-image fallback while the context stays lost. */
+  let stills: StillsViewer | null = null;
+
+  // ---------- reduced motion ----------
+  const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const motionParam = params.get('motion');
+  const wantReduced = () =>
+    motionParam === 'reduce' ? true : motionParam === 'full' ? false : typeof opts.reducedMotion === 'boolean' ? opts.reducedMotion : (motionQuery?.matches ?? false);
+  let reduced = false;
+  const applyMotion = () => {
+    const r = wantReduced();
+    for (const h of hosts) h.state.reduced = r;
+    if (r === reduced) return;
+    reduced = r;
+    events.emit('motion', { reduced });
+  };
 
   // ---------- sizing / quality ----------
   // Canvas = CSS size x DPR (capped by maxPixels); render size = canvas x tier scale.
@@ -319,6 +407,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       notes: h.def.notes?.[h.state.beat] ?? '',
       transitioning: th.run !== null,
       auto,
+      reduced,
     };
   };
 
@@ -382,7 +471,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
             if (h.index !== cur && !inRun(h)) {
               muffled(() => {
                 h.park(false);
-                h.warm(B, () => text.flush(textPpu()));
+                h.warm(B, () => text.flush(textPpu()), snap(h, B));
                 // and the transition between it and the current scene (handoff path included)
                 const here = hosts[cur];
                 if (!th.run && here?.ready && Math.abs(h.index - cur) === 1) {
@@ -436,7 +525,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         return;
       }
 
-      const ref = use ?? (reverse ? hosts[cur]!.def.enter : next.def.enter) ?? defaultTransition;
+      let ref = use ?? (reverse ? hosts[cur]!.def.enter : next.def.enter) ?? defaultTransition;
+      // Reduced motion: the transition's calm stand-in (seeks keep the real one: frame addresses name it).
+      if (reduced && !quiet) {
+        const played = reverse ? (th.reverseRef(ref) ?? ref) : ref; // going back may play another transition
+        const calm = registry.def(played).calm ?? 'fade';
+        if (calm !== false) ref = calm;
+      }
       const run = th.begin(hosts[cur]!, next, reverse, ref);
       // Both scenes render every frame now: make room before the first slow frame.
       if (quality.expect((cost.get(cur) ?? 0) + (cost.get(to) ?? 0))) applyQuality();
@@ -460,6 +555,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     paused = false;
     if (seekHeld) th.frozen = null;
     seekHeld = false;
+    if (!quiet) ui?.touch(); // the talk timer starts with the first slide change
   };
 
   function advance(): void {
@@ -504,6 +600,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     const idx = typeof target === 'number' ? target : hosts.findIndex((h) => h.def.id === target);
     const h = hosts[idx];
     if (!h || busy) return;
+    if (!quiet) ui?.touch();
     if (th.run) complete(false);
     const b = clamp(Math.round(beat), 0, h.state.n - 1);
     if (idx === cur) {
@@ -521,6 +618,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     events.emit('auto', auto);
   }
 
+  /** Seconds until auto mode moves on, or null (off, transition, a panel open). */
+  const autoLeft = (): number | null => {
+    if (!auto || th.run || cur < 0 || ui?.modal) return null;
+    const h = hosts[cur]!;
+    const b = h.def.beats[h.state.beat]!;
+    return Math.max(0, (b.delay ?? 0) + b.dur + (b.hold ?? autoHold) - h.state.since[h.state.beat]!);
+  };
+
   function toggleBlack(): void {
     blackTarget = blackTarget ? 0 : 1;
     events.emit('black', blackTarget === 1);
@@ -528,12 +633,15 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   // ---------- frame ----------
   const autoStep = () => {
+    if (ui?.modal || stills) return; // the presenter is choosing a slide
     const h = hosts[cur]!;
     const s = h.state;
     const b = h.def.beats[s.beat]!;
-    if (s.since[s.beat]! <= (b.delay ?? 0) + b.dur + (b.hold ?? DEFAULT_HOLD)) return;
-    if (cur === hosts.length - 1 && s.beat === s.n - 1) setAuto(false);
-    else advance();
+    if (s.since[s.beat]! <= (b.delay ?? 0) + b.dur + (b.hold ?? autoHold)) return;
+    if (cur === hosts.length - 1 && s.beat === s.n - 1) {
+      if (autoLoop) void jump(0);
+      else setAuto(false);
+    } else advance();
   };
 
   let lastDt = 0;
@@ -557,9 +665,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       src = th.render(A, B, OUT, time, lastDt);
     } else {
       // Below full resolution its screen text goes over the upscaled frame instead.
-      text.setOverlayTarget(sharpText && gfx.scale < 1 ? A : null);
-      hosts[cur]!.render(A);
+      const overlay = sharpText && gfx.scale < 1;
+      text.setOverlayTarget(overlay ? A : null);
+      const h = hosts[cur]!;
+      h.render(A);
       text.setOverlayTarget(null);
+      // A beat warm-up could not picture (tiny window while loading, scenes warmed later): take it now
+      // (not when its text is drawn over the frame separately).
+      if (!overlay && h.state.p[h.state.beat] === 1) thumbs.capture(A, thumbKey(cur, h.state.beat));
     }
     gfx.present(src, { time, black });
     text.drawOverlay(black);
@@ -594,16 +707,47 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let restorePending = false; // restored during startup: recover once it is done
   /** Where the show starts (set before warm-up; used if a loss interrupts startup). */
   let startAt = { idx: 0, beat: 0 };
+  const lostAfter = opts.lostFallback === false ? null : (opts.lostFallback ?? 4);
+  let lostTimer = 0;
+  /** The context stayed lost: carry on with still images at the same place. */
+  const openStills = () => {
+    if (!lost || stills) return;
+    const i = info();
+    stills = showStills({
+      scenes,
+      image: (idx, b) => stillsImages()?.get(`${scenes[idx]!.id}/${b}`) ?? thumbs.url(thumbKey(idx, b)),
+      message: LOST,
+      at: { index: i.index, beat: i.beat },
+      hash: opts.hash,
+      onMove: () => ui?.changed(),
+    });
+    events.emit('fallback', true);
+  };
+  /** Back from still images: the deck continues where they were. */
+  const closeStills = async () => {
+    if (!stills) return;
+    const p = stills.close();
+    stills = null;
+    events.emit('fallback', false);
+    if (cur < 0) {
+      startAt = { idx: p.index, beat: p.beat };
+      return;
+    }
+    const i = info();
+    if (p.index !== i.index || p.beat !== i.beat) await jump(p.index, p.beat);
+  };
   const onLost = (e: Event) => {
     e.preventDefault(); // without this the browser never restores the context
     if (lost) return;
     lost = true;
     busy = true;
     stopLoop();
+    if (lostAfter !== null) lostTimer = window.setTimeout(openStills, lostAfter * 1000);
     events.emit('context', 'lost');
   };
   const onRestored = () => {
     if (!lost) return;
+    clearTimeout(lostTimer); // back in time: no still images (recovery may still take a while)
     if (!started) restorePending = true;
     else void recover();
   };
@@ -623,6 +767,12 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       busy = false;
       lost = false;
       restorePending = false;
+      clearTimeout(lostTimer);
+    }
+    try {
+      await closeStills();
+    } catch (err) {
+      console.error('[deck] leaving the still images failed', err);
     }
     // Lost before the first scene was entered (startup navigation was blocked): enter it now.
     if (cur < 0) {
@@ -702,7 +852,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         flushText();
         h.render(A);
       } else {
-        h.warm(A, flushText);
+        h.warm(A, flushText, snap(h, A));
         if (measure) {
           // Programs are compiled and targets allocated now: time one frame at the last beat.
           h.pose(h.state.n - 1);
@@ -760,6 +910,48 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     loader?.done();
   }
 
+  // ---------- show-window UI ----------
+  /** Startup finished and the scenes are not being recovered. */
+  const running = () => started && !lost && cur >= 0;
+  const toggleMute = () => {
+    audio.setMuted(!audio.isMuted());
+    if (audio.enabled) ui?.toast(audio.isMuted() ? 'Sound off' : 'Sound on');
+  };
+  if (uiOpts) {
+    ui = new ShowUi(
+      {
+        canvas,
+        scenes,
+        title,
+        thumbs,
+        info: () => {
+          const i = info();
+          if (!stills) return i;
+          const p = stills.position();
+          const h = hosts[p.index]!;
+          return { ...i, index: p.index, id: h.def.id, title: h.def.title ?? h.def.id, beat: p.beat, beats: h.state.n, notes: h.def.notes?.[p.beat] ?? '', transitioning: false };
+        },
+        status: () => ({ black: blackTarget === 1, sound: audio.enabled, muted: audio.isMuted(), reduced, autoLeft: autoLeft(), fallback: stills !== null }),
+        // Presenter commands may arrive while the deck still loads (a show reloaded mid-talk):
+        // nothing moves until it runs; with still images standing in, they move instead.
+        advance: () => (stills ? stills.advance() : running() && advance()),
+        back: () => (stills ? stills.back() : running() && back()),
+        jump: (i, b) => (stills ? stills.go(i, b) : running() && void jump(i, b)),
+        setAuto: (on) => running() && setAuto(on),
+        toggleBlack: () => running() && toggleBlack(),
+        toggleMute,
+      },
+      uiOpts,
+    );
+    for (const type of ['move', 'black', 'audio', 'transition:end', 'motion', 'fallback'] as const) events.on(type, () => ui!.changed());
+    events.on('auto', (on) => {
+      ui!.changed();
+      ui!.toast(on ? 'Auto mode on' : 'Auto mode off');
+    });
+  }
+  applyMotion();
+  motionQuery?.addEventListener('change', applyMotion);
+
   await text.fonts.ready();
   const start = opts.hash !== false ? fromHash() : null;
   startAt = { idx: start?.idx ?? 0, beat: start?.beat ?? 0 };
@@ -789,6 +981,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   }
   await warmUp(startAt.idx, 'Loading', null);
   await go(startAt.idx, { beat: startAt.beat });
+  if (opts.auto?.start || params.has('auto')) setAuto(true);
+  const releaseAwake = keepAwake();
 
   // ---------- audio, once per frame ----------
   // Beds: each scene on screen adds its beds weighted by its share of the
@@ -833,6 +1027,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     post.setTime(time);
     render();
     timer.end();
+    ui?.afterRender();
   };
   function startFrames(): void {
     stopLoop();
@@ -848,13 +1043,18 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     opts.input === false
       ? () => {}
       : attachInput(canvas, {
-          advance,
-          back,
-          first: () => void jump(0),
-          last: () => void jump(hosts.length - 1),
-          toggleAuto: () => setAuto(!auto),
-          toggleBlack,
-          toggleMute: () => audio.setMuted(!audio.isMuted()),
+          // while still images stand in, the keys are theirs
+          advance: () => stills || advance(),
+          back: () => stills || back(),
+          first: () => stills || void jump(0),
+          last: () => stills || void jump(hosts.length - 1),
+          toggleAuto: () => stills || setAuto(!auto),
+          toggleBlack: () => stills || toggleBlack(),
+          toggleMute: () => stills || toggleMute(),
+          toggleFullscreen: () => stills || void toggleFullscreen(ui?.connected ? ui.presenterScreen : null, (m) => ui?.toast(m)),
+          toggleOverview: () => stills || ui?.toggleOverview(),
+          toggleHelp: () => stills || ui?.toggleHelp(),
+          openPresenter: () => stills || ui?.openPresenter(),
           toLogical: (cx, cy) => view.fromClient(cx, cy, canvas.getBoundingClientRect()),
           pointer(e) {
             pointer.x = e.x;
@@ -970,6 +1170,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     jump,
     setAuto,
     toggleBlack,
+    overview: (on) => ui?.toggleOverview(on),
+    presenter: () => ui?.openPresenter(),
+    thumbnail(scene, beat) {
+      const i = typeof scene === 'number' ? scene : hosts.findIndex((h) => h.def.id === scene);
+      const h = hosts[i];
+      if (!h) return null;
+      return thumbs.url(thumbKey(i, clamp(Math.round(beat ?? h.state.n - 1), 0, h.state.n - 1)));
+    },
     info,
     quality: () => quality.info(),
     audio: {
@@ -1010,13 +1218,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       },
       seek,
       address,
-      capture(type = 'image/png') {
+      capture(type = 'image/png', q?: number) {
         resize();
         text.flush(textPpu());
         post.setTime(time);
         render();
         // same task as the draw: the drawing buffer is still intact
-        return canvas.toDataURL(type);
+        return canvas.toDataURL(type, q);
       },
       state() {
         const r = th.run;
@@ -1034,6 +1242,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           pinned: pinnedTier,
           targets: gfx.stats(),
           audio: audio.state(),
+          ui: { thumbs: thumbs.size, presenter: ui?.connected ?? false, modal: ui?.modal ?? false, fallback: stills !== null },
           scenes: hosts.map((x) => ({
             id: x.def.id,
             title: x.def.title ?? x.def.id,
@@ -1047,6 +1256,12 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     dispose() {
       stopLoop();
       detachInput();
+      releaseAwake();
+      clearTimeout(lostTimer);
+      stills?.close();
+      ui?.dispose();
+      thumbs.dispose();
+      motionQuery?.removeEventListener('change', applyMotion);
       window.removeEventListener('resize', resize);
       window.removeEventListener('hashchange', onHash);
       canvas.removeEventListener('webglcontextlost', onLost);

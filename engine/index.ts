@@ -1,5 +1,5 @@
 // Public engine API. Decks import only from here.
-export { createDeck, type Deck, type DeckAudio, type DeckEvents, type DeckInfo, type DeckOptions } from './core/deck';
+export { createDeck, type Deck, type DeckAudio, type DeckEvents, type DeckInfo, type DeckOptions, type DebugState } from './core/deck';
 export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
 // Sound definitions and DSP live in '@engine/audio/synth' (also loaded by the synth worker).
 export type { AudioOptions, AudioState, BedRef, PlayOptions, SampleDef, SoundRef, TransitionAudio } from './audio/engine';
@@ -39,6 +39,9 @@ export type {
 export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Uniforms } from './gfx/gfx';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
 export { showFallback } from './ui/fallback';
+export type { UiOptions } from './ui/show';
+export type { Command, ShowState, TalkClock } from './ui/link';
+export { THUMB_H, THUMB_W } from './ui/thumbs';
 export type { Text, DrawTextOptions } from './text/text';
 export type { BlockOptions, GlyphView, ShowOptions, TextBlock } from './text/block';
 export type { ColorLike, LayoutOptions, Rgb, TextContent, TextRun, TextStyle } from './text/layout';
