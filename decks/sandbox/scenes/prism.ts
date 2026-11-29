@@ -1,6 +1,7 @@
 // 3D test scene: three.js mesh into a scene-owned MSAA target, then copied out.
+// A world-space text ring orbits the solid (depth-tested against it).
 import { ease, type SceneDef } from '@engine';
-import { BufferAttribute, GLSL3, IcosahedronGeometry, Mesh, PerspectiveCamera, RawShaderMaterial, Scene } from 'three';
+import { BufferAttribute, GLSL3, Group, IcosahedronGeometry, Mesh, PerspectiveCamera, RawShaderMaterial, Scene } from 'three';
 import frag from './prism.frag.glsl';
 import vert from './prism.vert.glsl';
 
@@ -14,7 +15,7 @@ export const prism: SceneDef = {
     { dur: 1.8, hold: 3 },
   ],
   notes: ['A solid appears.', 'Its faces come apart.', 'The light warms.'],
-  create({ gfx }) {
+  create({ gfx, text }) {
     const target = gfx.target({ type: 'half', samples: 4, depth: true });
 
     const geo = new IcosahedronGeometry(1, 0); // non-indexed: 3 vertices per face
@@ -40,6 +41,20 @@ export const prism: SceneDef = {
     const camera = new PerspectiveCamera(35, 16 / 9, 0.1, 50);
     camera.position.set(0, 0, 6);
 
+    // Text in world space: 1 logical unit = 0.01 world units, so size 30 is 0.3 units tall.
+    const ring = new Group();
+    const labels = ['двадцать граней', 'icosahedron', 'двенадцать вершин'].map((s, i) => {
+      const b = text.block(s, { space: 'world', font: 'display', size: 30, tracking: 0.12, anchor: [0.5, 0.5], color: '#cfd9ff' });
+      const a = (i / 3) * Math.PI * 2;
+      b.object.position.set(Math.sin(a) * 1.9, 0, Math.cos(a) * 1.9);
+      b.object.rotation.y = a;
+      ring.add(b.object);
+      return b;
+    });
+    ring.rotation.x = 0.25;
+    const labelIn = [text.fx.unfold(), text.fx.blurIn()];
+    scene.add(ring);
+
     const u = material.uniforms;
     return {
       update(s) {
@@ -50,6 +65,8 @@ export const prism: SceneDef = {
         u.uWarm!.value = s.k(2, 0, 1.8, ease.io2);
         mesh.rotation.set(0.35 + s.t * 0.11, s.t * 0.23 + split * 1.2, 0.1 * Math.sin(s.t * 0.5));
         camera.position.z = 6 + 1.2 * split - 0.8 * s.exit;
+        ring.rotation.y = -s.t * 0.35;
+        for (const b of labels) b.show(s.k(1, 0.4, 2.2), labelIn, { by: 'glyph', stagger: 0.5, order: 'center' });
       },
       render(out) {
         const aspect = out.width / out.height;

@@ -2,6 +2,7 @@
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { View } from '../gfx/view';
 import type { TransitionRef } from '../fx/transition';
+import type { Text, TextSystem } from '../text/text';
 import { createState, resetState, stepBeats, type BeatDef, type Cue, type PointerState, type SceneState } from './beats';
 import { hashString, rng } from './math';
 
@@ -16,6 +17,8 @@ export interface SceneContext {
   /** Gfx whose targets belong to this scene (parked when it is far away). */
   gfx: Gfx;
   view: View;
+  /** Text blocks created here are disposed with the scene. */
+  text: Text;
   /** Deterministic random stream, seeded by scene id (+ optional salt). */
   rng(salt?: number): () => number;
 }
@@ -52,6 +55,7 @@ export interface SceneDef {
 export interface HostDeps {
   gfx: Gfx;
   view: View;
+  text: TextSystem;
   pointer: PointerState;
   onCue(scene: SceneHost, beat: number, cue: Cue): void;
 }
@@ -63,6 +67,7 @@ export class SceneHost {
   private initPromise: Promise<void> | null = null;
   private failed = false;
   private readonly gfx: Gfx;
+  private readonly text: ReturnType<TextSystem['scoped']>;
 
   constructor(
     readonly def: SceneDef,
@@ -71,6 +76,7 @@ export class SceneHost {
   ) {
     this.state = createState(def.beats, deps.pointer);
     this.gfx = deps.gfx.scoped(this);
+    this.text = deps.text.scoped();
   }
 
   get ready(): boolean {
@@ -83,6 +89,7 @@ export class SceneHost {
       const inst = this.def.create({
         gfx: this.gfx,
         view: this.deps.view,
+        text: this.text,
         rng: (salt = 0) => rng(seed ^ Math.imul(salt + 1, 0x9e3779b1)),
       });
       await inst.init?.();
@@ -120,6 +127,7 @@ export class SceneHost {
   dispose(): void {
     this.inst?.dispose?.();
     this.inst = null;
+    this.text.dispose();
   }
 
   /** A failing scene is logged once and then shown as black; the deck keeps running. */

@@ -6,6 +6,7 @@
 import type { SceneState } from '../core/beats';
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { View } from '../gfx/view';
+import type { Text } from '../text/text';
 
 export type TransitionParams = Record<string, unknown>;
 
@@ -15,6 +16,7 @@ export type TransitionRef = string | { use: string; params?: TransitionParams };
 export interface TransitionContext {
   gfx: Gfx;
   view: View;
+  text: Text;
 }
 
 export interface TransitionFrame {
@@ -90,7 +92,7 @@ export class TransitionRegistry {
     }
     let inst = this.insts.get(def.id);
     if (!inst) {
-      inst = def.create({ gfx: this.ctx.gfx.scoped(def), view: this.ctx.view });
+      inst = def.create({ gfx: this.ctx.gfx.scoped(def), view: this.ctx.view, text: this.ctx.text });
       this.insts.set(def.id, inst);
     }
     return { def, inst, params };

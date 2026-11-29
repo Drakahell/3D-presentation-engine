@@ -9,6 +9,8 @@ import { builtinTransitions } from '../fx/builtin';
 import { TransitionRegistry, type TransitionDef, type TransitionInstance, type TransitionParams, type TransitionRef } from '../fx/transition';
 import { createContext, createGfx, type Gfx } from '../gfx/gfx';
 import { createView, type View } from '../gfx/view';
+import type { FontOptions } from '../text/fonts';
+import { createText, type Text } from '../text/text';
 import { showFallback } from '../ui/fallback';
 import type { PointerState } from './beats';
 import { Emitter } from './events';
@@ -30,6 +32,8 @@ export interface DeckOptions {
   input?: boolean;
   /** Device-pixel-ratio cap (default 2). */
   maxDpr?: number;
+  /** Font faces to load and font roles (default roles: display, text, mono). */
+  fonts?: FontOptions;
 }
 
 export interface DeckInfo {
@@ -58,6 +62,7 @@ export interface Deck {
   readonly events: Emitter<DeckEvents>;
   readonly gfx: Gfx;
   readonly view: View;
+  readonly text: Text;
   advance(): void;
   back(): void;
   /** Go to a scene (id or index) at a beat, with a fade. */
@@ -69,6 +74,8 @@ export interface Deck {
   readonly debug: {
     /** Hold the running (and any next) transition at p (0..1); null releases it. */
     freeze(p: number | null): void;
+    /** Run logic for `seconds` in fixed 1/60 s steps (deterministic; for captures and tests). */
+    step(seconds: number): void;
   };
   dispose(): void;
 }
@@ -119,7 +126,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const gfx = createGfx(canvas, gl);
   const view = createView();
   const events = new Emitter<DeckEvents>();
-  const registry = new TransitionRegistry([...builtinTransitions, ...(opts.transitions ?? [])], { gfx, view });
+  const text = createText(gfx, view, opts.fonts);
+  const registry = new TransitionRegistry([...builtinTransitions, ...(opts.transitions ?? [])], { gfx, view, text });
   const defaultTransition: TransitionRef = opts.defaultTransition ?? 'fade';
   const pointer: PointerState = { x: 960, y: 540, down: false };
 
@@ -128,6 +136,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       new SceneHost(def, i, {
         gfx,
         view,
+        text,
         pointer,
         onCue: (h, beat, cue) => events.emit('cue', { scene: h.def.id, beat, emit: cue.emit, data: cue.data }),
       }),
@@ -404,12 +413,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   };
   if (opts.hash !== false) window.addEventListener('hashchange', onHash);
 
+  await text.fonts.ready();
   const start = opts.hash !== false ? fromHash() : null;
   await go(start?.idx ?? 0, { beat: start?.beat ?? 0 });
 
   const stopLoop = startLoop((dt) => {
     resize();
     update(dt);
+    text.flush();
     render();
   });
 
@@ -453,6 +464,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     events,
     gfx,
     view,
+    text,
     advance,
     back,
     jump,
@@ -462,6 +474,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     debug: {
       freeze(p) {
         frozen = p === null ? null : clamp(p);
+      },
+      step(seconds) {
+        for (let t = 0; t < seconds - 1e-9; t += 1 / 60) update(Math.min(1 / 60, seconds - t));
       },
     },
     dispose() {
@@ -473,6 +488,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       canvas.removeEventListener('webglcontextrestored', onRestored);
       for (const h of hosts) h.dispose();
       registry.dispose();
+      text.dispose();
       events.clear();
       gfx.dispose();
     },
