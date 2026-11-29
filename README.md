@@ -24,11 +24,13 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   core/input.ts      keys, click/tap, swipe, right-click, idle cursor
   core/math.ts       clamp/remap/ease/rng
   gfx/gfx.ts         renderer, owned target pool with parking, pass, copy, draw, present
+  gfx/post.ts        post chain: bloom, CA, halation, exposure, tonemap, grade, LUT, vignette, grain
+  gfx/quality.ts     dynamic resolution tiers, GPU timer
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
   fx/                transition contract + registry; built-in cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
   shaderlib/         GLSL library: color, hash, dither, noise, sdf
-  ui/                DOM fallback
+  ui/                DOM fallback, loading screen
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, assets/
 tools/               CLI, Vite GLSL-include plugin, dist server
 ```
@@ -87,9 +89,43 @@ create({ text }) {
   scenes that shade in linear light.
 - `block.drawField(target)` renders the block's distance field for scene shaders.
 
+## Post and quality
+
+```ts
+create({ gfx, post }) {
+  const chain = post.chain('night', { bloom: { strength: 0.4 } });  // deck preset + overrides
+  return {
+    update(s) { chain.params.exposure = -1 + s.k(0, 0, 2); u.uSteps.value = s.quality; },
+    render(out) { pass.render(chain.input); chain.render(out); },     // linear HDR in, display out
+    dispose: () => chain.dispose(),
+  };
+}
+```
+
+- A chain starts neutral (AgX, nothing else). Looks belong to the deck:
+  `createDeck({ post: { presets: { night: { bloom: {…}, grain: {…} } } } })`. All stages share one
+  shader program; a stage with amount 0 costs nothing but its uniforms. Bloom runs only when
+  `bloom.strength` or `halation.amount` > 0.
+- `chain.params` is a plain object: tonemap `'agx' | 'aces' | 'soft' | 'none'`, exposure (EV),
+  white balance, lift/gamma/gain, contrast, saturation, LUT (`parseCube(text)` of a `.cube?raw`
+  import, or `lutFromFunction`), vignette, grain (canvas pixels), fade.
+- Dynamic resolution: scenes and resizable targets run at the render size = canvas x tier scale;
+  `present` upsamples (with light sharpening). Tiers go 1 -> 0.5 scale, then `s.quality` drops to
+  0.75 and 0.5 for scenes to cut steps. Down fast, up slow, never up during a transition; with
+  `EXT_disjoint_timer_query_webgl2` the GPU time decides (late frames with an idle GPU are ignored).
+  Before a transition the tier drops ahead of time if the two scenes' known costs do not fit.
+  Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })`.
+- Warm-up: before the first frame every scene is rendered at every beat and every transition once,
+  behind a loading screen; the heaviest scene is timed to pick the start tier.
+  `warm: 'near'` warms only the start scene's neighbours and the rest in the background.
+- Lost WebGL context: the deck stops, waits for the restore, calls `restore()` on scenes and
+  transitions (redraw anything baked once), warms up again and continues at the same position.
+
 Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
 Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at p,
-`__deck.debug.step(2)` runs 2 s of logic in fixed steps. The sandbox accepts `?t=2` in the URL for that,
+`__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
+(`null` = auto), `__deck.quality()` shows tier and timings. Sandbox: `?load=4` multiplies the raymarch
+steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `?t=2` in the URL for that,
 so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
 rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.

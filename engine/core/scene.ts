@@ -1,5 +1,6 @@
 // Scene contract and the host that runs one scene inside the deck.
 import type { Gfx, RenderTarget } from '../gfx/gfx';
+import type { Post, PostSystem } from '../gfx/post';
 import type { View } from '../gfx/view';
 import type { TransitionRef } from '../fx/transition';
 import type { Text, TextSystem } from '../text/text';
@@ -19,6 +20,8 @@ export interface SceneContext {
   view: View;
   /** Text blocks created here are disposed with the scene. */
   text: Text;
+  /** Post chains (bloom, tonemap, grade, grain…) whose targets belong to the scene. */
+  post: Post;
   /** Deterministic random stream, seeded by scene id (+ optional salt). */
   rng(salt?: number): () => number;
 }
@@ -34,8 +37,13 @@ export interface SceneInstance {
   update?(s: SceneState): void;
   /** Draw the finished, display-referred frame into `out`. */
   render(out: RenderTarget, s: SceneState): void;
-  /** Drawing buffer changed size (targets are already resized). */
+  /** Render size changed (window, DPR or dynamic resolution; targets are already resized). */
   resize?(): void;
+  /**
+   * The WebGL context was lost and restored: every GPU resource is re-created
+   * empty. Redraw anything rendered only once (baked textures, simulation state).
+   */
+  restore?(): void | Promise<void>;
   /** Return true to consume the event (a click then does not advance). */
   pointer?(e: ScenePointerEvent, s: SceneState): boolean | void;
   dispose?(): void;
@@ -56,6 +64,7 @@ export interface HostDeps {
   gfx: Gfx;
   view: View;
   text: TextSystem;
+  post: PostSystem;
   pointer: PointerState;
   onCue(scene: SceneHost, beat: number, cue: Cue): void;
 }
@@ -68,6 +77,7 @@ export class SceneHost {
   private failed = false;
   private readonly gfx: Gfx;
   private readonly text: ReturnType<TextSystem['scoped']>;
+  private readonly post: ReturnType<PostSystem['scoped']>;
 
   constructor(
     readonly def: SceneDef,
@@ -77,6 +87,7 @@ export class SceneHost {
     this.state = createState(def.beats, deps.pointer);
     this.gfx = deps.gfx.scoped(this);
     this.text = deps.text.scoped();
+    this.post = deps.post.scoped(this.gfx);
   }
 
   get ready(): boolean {
@@ -90,6 +101,7 @@ export class SceneHost {
         gfx: this.gfx,
         view: this.deps.view,
         text: this.text,
+        post: this.post,
         rng: (salt = 0) => rng(seed ^ Math.imul(salt + 1, 0x9e3779b1)),
       });
       await inst.init?.();
@@ -103,6 +115,39 @@ export class SceneHost {
     this.parked = parked;
     this.gfx.park(this, parked);
     if (!parked) this.inst!.resize?.();
+  }
+
+  /**
+   * Warm-up: run update + render once per beat (each beat complete) so every
+   * program and target the scene uses exists before it is shown. Leaves the
+   * scene reset to beat 0. `beforeRender` runs between update and render.
+   */
+  warm(out: RenderTarget, beforeRender: () => void): void {
+    if (!this.inst) return;
+    for (let b = 0; b < this.state.n; b++) {
+      resetState(this.state, b, true);
+      this.guard('update', () => this.inst!.update?.(this.state));
+      beforeRender();
+      this.render(out);
+    }
+    resetState(this.state, 0, false);
+  }
+
+  /** Put the scene at `beat` (complete) and run its update, without cues. */
+  pose(beat: number): void {
+    if (!this.inst) return;
+    resetState(this.state, beat, true);
+    this.guard('update', () => this.inst!.update?.(this.state));
+  }
+
+  async restore(): Promise<void> {
+    if (!this.inst?.restore) return;
+    try {
+      await this.inst.restore();
+    } catch (err) {
+      this.failed = true;
+      console.error(`[deck] scene "${this.def.id}" restore failed`, err);
+    }
   }
 
   reset(beat: number, fillCurrent: boolean): void {
@@ -128,6 +173,7 @@ export class SceneHost {
     this.inst?.dispose?.();
     this.inst = null;
     this.text.dispose();
+    this.post.dispose();
   }
 
   /** A failing scene is logged once and then shown as black; the deck keeps running. */

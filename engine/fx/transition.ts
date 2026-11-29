@@ -38,6 +38,8 @@ export interface TransitionFrame {
 export interface TransitionInstance {
   start?(info: { reverse: boolean; params: TransitionParams }): void;
   render(frame: TransitionFrame): void;
+  /** WebGL context restored: GPU resources are empty again (see SceneInstance.restore). */
+  restore?(): void;
   dispose?(): void;
 }
 
@@ -96,6 +98,16 @@ export class TransitionRegistry {
       this.insts.set(def.id, inst);
     }
     return { def, inst, params };
+  }
+
+  restore(): void {
+    for (const [id, i] of this.insts) {
+      try {
+        i.restore?.();
+      } catch (err) {
+        console.error(`[deck] transition "${id}" restore failed`, err);
+      }
+    }
   }
 
   dispose(): void {

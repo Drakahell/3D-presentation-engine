@@ -1,6 +1,11 @@
 // Graphics layer: three.js renderer on our own WebGL2 context, an owned
 // render-target pool with parking, fullscreen passes, copy/draw/present.
 //
+// Two sizes: the canvas (drawing buffer, device pixels) and the render size =
+// canvas x render scale. Scenes, transitions and every resizable target work
+// at the render size; `present` upsamples the final frame to the canvas, so
+// lowering the scale (dynamic resolution) is invisible to scene code.
+//
 // Colour convention: three's colour management is OFF. Shaders write the
 // values they mean; scenes deliver display-referred (sRGB-encoded) colour
 // into their output target, `present` only fades and dithers it.
@@ -95,9 +100,18 @@ export interface DrawOptions {
 export interface Gfx {
   readonly renderer: WebGLRenderer;
   readonly gl: WebGL2RenderingContext;
-  /** Drawing-buffer size in pixels. */
+  /** Render size in pixels (canvas x render scale): what scenes and resizable targets use. */
   readonly size: Readonly<Vector2>;
-  resize(width: number, height: number): void;
+  /** Canvas drawing-buffer size in pixels. */
+  readonly canvasSize: Readonly<Vector2>;
+  /** Render scale, 0..1 of the canvas. */
+  readonly scale: number;
+  /** Set the canvas size and (optionally) the render scale; resizes every live resizable target. */
+  resize(width: number, height: number, scale?: number): void;
+  /** Wait for the GPU to finish queued work (1-pixel readback). For measurements only. */
+  sync(): void;
+  /** Re-acquire context state after a WebGL context restore. */
+  restore(): void;
   /** Render target owned by this gfx's owner (see `scoped`). */
   target(options?: TargetOptions): RenderTarget;
   free(target: RenderTarget): void;
@@ -106,7 +120,7 @@ export interface Gfx {
   copy(src: RenderTarget | Texture, dst: RenderTarget | null): void;
   draw(scene: Object3D, camera: Camera, target: RenderTarget | null, options?: DrawOptions): void;
   clear(target: RenderTarget | null, color?: Rgba): void;
-  /** Final output to the canvas. */
+  /** Final output to the canvas (upsampled from the render size, sharpened when scaled down). */
   present(src: RenderTarget, opts: { time: number; black: number }): void;
   /** Same gfx whose new targets belong to `owner` (for parking). */
   scoped(owner: object): Gfx;
@@ -145,9 +159,13 @@ export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext
   });
 }
 
-export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): Gfx {
+function extensions(gl: WebGL2RenderingContext): void {
   gl.getExtension('EXT_color_buffer_float');
   gl.getExtension('OES_texture_float_linear');
+}
+
+export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): Gfx {
+  extensions(gl);
 
   const renderer = new WebGLRenderer({ canvas, context: gl, antialias: false, alpha: false });
   renderer.autoClear = false;
@@ -161,6 +179,9 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
   triangle.boundingSphere = new Sphere(new Vector3(), 1e6);
   const passCamera = new OrthographicCamera();
   const size = new Vector2(2, 2);
+  const canvasSize = new Vector2(2, 2);
+  let scale = 1;
+  const pixel = new Uint8Array(4);
   const passes = new Set<Pass>();
   const targets = new Map<RenderTarget, TargetMeta>();
   const clearColor = new Color();
@@ -210,7 +231,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
     const p: Pass = {
       uniforms,
       render(target = null) {
-        (uniforms.uRes!.value as Vector2).set(target ? target.width : size.x, target ? target.height : size.y);
+        (uniforms.uRes!.value as Vector2).set(target ? target.width : canvasSize.x, target ? target.height : canvasSize.y);
         renderer.setRenderTarget(target);
         renderer.render(scene, passCamera);
       },
@@ -224,7 +245,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
   }
 
   const copyPass = pass(copyFrag, { tSrc: null });
-  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0 });
+  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0, uSharpen: 0 });
 
   const isTarget = (x: RenderTarget | Texture): x is RenderTarget => (x as RenderTarget).isWebGLRenderTarget === true;
 
@@ -232,10 +253,28 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
     renderer,
     gl,
     size,
-    resize(width, height) {
-      size.set(width, height);
-      renderer.setSize(width, height, false);
-      for (const [t, m] of targets) if (!m.fixed && !m.parked) t.setSize(scaled(width, m.scale), scaled(height, m.scale));
+    canvasSize,
+    get scale() {
+      return scale;
+    },
+    resize(width, height, s = scale) {
+      const rw = Math.max(2, Math.round(width * s));
+      const rh = Math.max(2, Math.round(height * s));
+      if (width !== canvasSize.x || height !== canvasSize.y) {
+        canvasSize.set(width, height);
+        renderer.setSize(width, height, false);
+      }
+      scale = s;
+      if (rw === size.x && rh === size.y) return;
+      size.set(rw, rh);
+      for (const [t, m] of targets) if (!m.fixed && !m.parked) t.setSize(scaled(rw, m.scale), scaled(rh, m.scale));
+    },
+    sync() {
+      renderer.setRenderTarget(null);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    },
+    restore() {
+      extensions(gl);
     },
     target: (o) => makeTarget(o, null),
     free(t) {
@@ -264,6 +303,8 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       presentPass.uniforms.tSrc!.value = src.texture;
       presentPass.uniforms.uTime!.value = time;
       presentPass.uniforms.uBlack!.value = black;
+      // Upsampling softens the image: give back some edge contrast, more the lower the scale.
+      presentPass.uniforms.uSharpen!.value = src.width < canvasSize.x ? Math.min(0.6, (canvasSize.x / src.width - 1) * 1.2) : 0;
       presentPass.render(null);
     },
     scoped(owner) {

@@ -21,3 +21,7 @@ export type { BlockOptions, GlyphView, ShowOptions, TextBlock } from './text/blo
 export type { ColorLike, LayoutOptions, Rgb, TextContent, TextRun, TextStyle } from './text/layout';
 export type { FontFaceSpec, FontOptions, FontRole } from './text/fonts';
 export { textFx, type FxInfo, type TextFx, type UnitState } from './text/fx';
+export type { Post, PostChain, PostOptions, PostParams, PostPreset } from './gfx/post';
+export { identityLut, lutFromFunction, parseCube, type Lut } from './gfx/lut';
+export { DEFAULT_TIERS, type QualityInfo, type QualityOptions, type QualityTier } from './gfx/quality';
+export { defaultLoader, type Loader } from './ui/loader';

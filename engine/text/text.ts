@@ -29,6 +29,8 @@ export interface TextSystem extends Text {
   /** A view whose blocks are disposed together (one per scene). */
   scoped(): Text & { dispose(): void };
   flush(): void;
+  /** After a WebGL context restore: upload the glyph atlas again. */
+  restore(): void;
   dispose(): void;
 }
 
@@ -82,6 +84,9 @@ export function createText(gfx: Gfx, view: View, fontOptions?: FontOptions): Tex
         if (atlas.generation === gen) break;
       }
       atlas.flush();
+    },
+    restore() {
+      atlas.texture.value.needsUpdate = true;
     },
     dispose() {
       for (const b of [...blocks]) b.dispose();
