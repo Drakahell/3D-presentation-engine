@@ -12,7 +12,7 @@
 //   update(s) { post.params.exposure = -1 + s.k(0, 0, 2); }
 //   render(out) { pass.render(post.input); post.render(out); }
 import { Vector2, Vector3, Vector4 } from 'three';
-import { parseColor, type ColorLike, type Rgb } from '../text/layout';
+import { parseColor, type ColorLike, type Rgb } from '../core/color';
 import type { Gfx, RenderTarget } from './gfx';
 import { identityLut, type Lut } from './lut';
 import bloomDownFrag from './shaders/post/bloom-down.glsl';

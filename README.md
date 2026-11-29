@@ -113,13 +113,23 @@ create({ gfx, post }) {
   `present` upsamples (with light sharpening). Tiers go 1 -> 0.5 scale, then `s.quality` drops to
   0.75 and 0.5 for scenes to cut steps. Down fast, up slow, never up during a transition; with
   `EXT_disjoint_timer_query_webgl2` the GPU time decides (late frames with an idle GPU are ignored).
+  Without it, a step down that does not make frames faster (after up to 3 more tries, since vsync
+  hides small gains) is undone and the interval is taken as a frame-rate cap (30 Hz projector,
+  power saver) until frames get faster again; `deck.quality().capMs` shows it.
+- Below full resolution, screen text that a scene draws into its `out` is drawn over the upscaled
+  frame at canvas resolution (`sharpText`, default on; not during transitions). It always ends up
+  above the rest of the frame, so draw text last; text drawn into other targets stays as it is.
   Before a transition the tier drops ahead of time if the two scenes' known costs do not fit.
   Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })`.
 - Warm-up: before the first frame every scene is rendered at every beat and every transition once,
-  behind a loading screen; the heaviest scene is timed to pick the start tier.
+  behind a loading screen; the heaviest scene is timed to pick the start tier. Far scenes are parked
+  again right after their turn, so memory peaks at one scene's targets plus the start neighbourhood.
   `warm: 'near'` warms only the start scene's neighbours and the rest in the background.
-- Lost WebGL context: the deck stops, waits for the restore, calls `restore()` on scenes and
-  transitions (redraw anything baked once), warms up again and continues at the same position.
+- Lost WebGL context (also while loading): the deck stops, waits for the restore, calls `restore()`
+  on scenes and transitions (redraw anything baked once), warms up again and continues at the same
+  position. Browsers log harmless "object does not belong to this context" warnings meanwhile.
+- Captures: the start tier depends on the machine, so pin it (`debug.tier(0)`, or
+  `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
 Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
 Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at p,

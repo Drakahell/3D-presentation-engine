@@ -52,6 +52,12 @@ export interface DeckOptions {
   warm?: 'all' | 'near' | false;
   /** Loading screen factory, or false for none. */
   loader?: (() => Loader) | false;
+  /**
+   * Below full resolution, draw screen text that scenes put into their output
+   * at canvas resolution over the upscaled frame (default true; not during
+   * transitions, where text takes part in the effect).
+   */
+  sharpText?: boolean;
 }
 
 export interface DeckInfo {
@@ -156,6 +162,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const quality = new Quality(opts.quality);
   const timer = new GpuTimer(gl);
   const maxPixels = opts.maxPixels ?? 3840 * 2160;
+  const sharpText = opts.sharpText ?? true;
+  /** Pixels per logical unit that text is finally shown at (canvas when sharp, else the render size). */
+  const textPpu = () => (sharpText ? view.ppu / gfx.scale : view.ppu);
   let pinnedTier: number | null = null;
   /** Per scene: GPU ms of one frame at full resolution and detail (warm-up timing, then the GPU timer). */
   const cost = new Map<number, number>();
@@ -260,7 +269,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
             // Compile its programs now (between frames), not on its first transition.
             if (h.index !== cur && (!trans || (h.index !== trans.from && h.index !== trans.to))) {
               h.park(false);
-              h.warm(B, () => text.flush());
+              h.warm(B, () => text.flush(textPpu()));
             }
             h.park(Math.abs(h.index - cur) > 1);
           })
@@ -451,9 +460,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       trans.inst.render({ A, B, out: OUT, p, time, params: trans.params, a: early.state, b: late.state });
       src = OUT;
     } else {
+      // Below full resolution its screen text goes over the upscaled frame instead.
+      text.setOverlayTarget(sharpText && gfx.scale < 1 ? A : null);
       hosts[cur]!.render(A);
+      text.setOverlayTarget(null);
     }
     gfx.present(src, { time, black });
+    text.drawOverlay(black);
   };
 
   // ---------- start ----------
@@ -474,6 +487,61 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   };
   if (opts.hash !== false) window.addEventListener('hashchange', onHash);
 
+  // ---------- context loss ----------
+  // Listening from the start: a context lost while loading must be recovered too.
+  // three re-creates its GL objects lazily after a restore; scenes redraw baked
+  // content in restore(), then everything is compiled again behind the loader.
+  // The position (scene, beat, progress) is kept; navigation waits meanwhile.
+  let stopLoop: () => void = () => {};
+  let started = false; // startup (warm-up + first scene) finished
+  let lost = false;
+  let restorePending = false; // restored during startup: recover once it is done
+  /** Where the show starts (set before warm-up; used if a loss interrupts startup). */
+  let startAt = { idx: 0, beat: 0 };
+  const onLost = (e: Event) => {
+    e.preventDefault(); // without this the browser never restores the context
+    if (lost) return;
+    lost = true;
+    busy = true;
+    stopLoop();
+    events.emit('context', 'lost');
+  };
+  const onRestored = () => {
+    if (!lost) return;
+    if (!started) restorePending = true;
+    else void recover();
+  };
+  async function recover(): Promise<void> {
+    busy = true;
+    try {
+      gfx.restore();
+      timer.restore();
+      text.restore();
+      if (trans) complete(false);
+      for (const h of hosts) if (h.ready) await h.restore();
+      registry.restore();
+      await warmUp(cur >= 0 ? cur : startAt.idx, 'Restoring', hosts[cur] ?? null);
+    } catch (err) {
+      console.error('[deck] context restore failed', err);
+    } finally {
+      busy = false;
+      lost = false;
+      restorePending = false;
+    }
+    // Lost before the first scene was entered (startup navigation was blocked): enter it now.
+    if (cur < 0) {
+      try {
+        await go(startAt.idx, { beat: startAt.beat });
+      } catch (err) {
+        console.error('[deck] entering the first scene failed', err);
+      }
+    }
+    startFrames();
+    events.emit('context', 'restored');
+  }
+  canvas.addEventListener('webglcontextlost', onLost);
+  canvas.addEventListener('webglcontextrestored', onRestored);
+
   // ---------- warm-up ----------
   const makeLoader = opts.loader === false ? null : (opts.loader ?? defaultLoader);
   const nextFrame = () =>
@@ -482,13 +550,15 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       requestAnimationFrame(() => resolve());
       window.setTimeout(resolve, 80);
     });
-  const flushText = () => text.flush();
+  const flushText = () => text.flush(textPpu());
 
   /**
    * Compile everything behind the loading screen: init every scene, render each
-   * at every beat, render every transition the deck can use, then time the
-   * heaviest scene to pick the start quality tier. `keep` (after a context
-   * restore) is rendered as it is, without touching its state.
+   * at every beat and time it at its last beat (the heaviest scene picks the
+   * start quality tier), then render every transition the deck can use.
+   * Only one far-away scene holds full-size targets at a time: each is parked
+   * again right after its turn. `keep` (after a context restore) is rendered as
+   * it is, without touching its state.
    */
   async function warmUp(around: number, label: string, keep: SceneHost | null): Promise<void> {
     const loader = makeLoader?.() ?? null;
@@ -509,6 +579,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     loader?.progress(0, label);
     await nextFrame();
 
+    const measure = pinnedTier === null && (opts.quality?.initial ?? 'measure') === 'measure';
+    let worst = 0;
     for (const h of list) {
       try {
         await h.init();
@@ -521,10 +593,28 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       if (h === keep) {
         flushText();
         h.render(A);
-      } else h.warm(A, flushText);
+      } else {
+        h.warm(A, flushText);
+        if (measure) {
+          // Programs are compiled and targets allocated now: time one frame at the last beat.
+          h.pose(h.state.n - 1);
+          flushText();
+          gfx.sync();
+          const t0 = performance.now();
+          h.render(A);
+          gfx.present(A, { time, black: 0 });
+          gfx.sync();
+          const ms = performance.now() - t0;
+          cost.set(h.index, quality.normalise(ms));
+          worst = Math.max(worst, ms);
+          h.reset(0, false);
+        }
+      }
       gfx.present(A, { time, black: 0 });
+      if (h !== keep && Math.abs(h.index - around) > 1) h.park(true); // free its memory before the next one
       await tick(h.def.title ?? h.def.id);
     }
+    if (worst > 0) quality.pickInitial(worst, gfx.scale);
 
     gfx.copy(A, B);
     const st = (keep ?? list[0] ?? hosts[0]!).state;
@@ -540,25 +630,6 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       await tick(def.id);
     }
 
-    // Start tier: time the heaviest scene at its last beat (programs are compiled now).
-    if (pinnedTier === null && (opts.quality?.initial ?? 'measure') === 'measure') {
-      let worst = 0;
-      for (const h of list) {
-        if (!h.ready || h === keep) continue;
-        h.pose(h.state.n - 1);
-        flushText();
-        gfx.sync();
-        const t0 = performance.now();
-        h.render(A);
-        gfx.present(A, { time, black: 0 });
-        gfx.sync();
-        const ms = performance.now() - t0;
-        cost.set(h.index, quality.normalise(ms));
-        worst = Math.max(worst, ms);
-        h.reset(0, false);
-      }
-      if (worst > 0) quality.pickInitial(worst, gfx.scale);
-    }
     applyQuality();
     for (const h of hosts) if (h !== keep) h.park(Math.abs(h.index - around) > 1);
     await tick('');
@@ -567,8 +638,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   await text.fonts.ready();
   const start = opts.hash !== false ? fromHash() : null;
-  await warmUp(start?.idx ?? 0, 'Loading', null);
-  await go(start?.idx ?? 0, { beat: start?.beat ?? 0 });
+  startAt = { idx: start?.idx ?? 0, beat: start?.beat ?? 0 };
+  await warmUp(startAt.idx, 'Loading', null);
+  await go(startAt.idx, { beat: startAt.beat });
 
   // ---------- frame loop ----------
   let lastNow = -1;
@@ -579,7 +651,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (gpuMs !== null) {
       quality.gpu(gpuMs);
       // Learn the current scene's real cost (only frames with one scene on screen).
-      if (!trans && cur >= 0) {
+      if (!trans && cur >= 0 && !quality.settling) {
         const full = quality.normalise(gpuMs);
         const prev = cost.get(cur);
         cost.set(cur, prev === undefined ? full : prev + (full - prev) * 0.05);
@@ -589,12 +661,20 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     timer.begin();
     resize();
     update(dt);
-    text.flush();
+    text.flush(textPpu());
     post.setTime(time);
     render();
     timer.end();
   };
-  let stopLoop = startLoop(frame);
+  function startFrames(): void {
+    stopLoop();
+    lastNow = -1;
+    stopLoop = startLoop(frame);
+  }
+  started = true;
+  if (!lost) startFrames();
+  else if (restorePending) void recover();
+  // else: still lost; onRestored() recovers and starts the frames.
 
   const detachInput =
     opts.input === false
@@ -623,43 +703,6 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           },
         });
 
-  // ---------- context loss ----------
-  // three re-creates its GL objects lazily after a restore; scenes redraw baked
-  // content in restore(), then everything is compiled again behind the loader.
-  // The position (scene, beat, progress) is kept.
-  let lost = false;
-  const onLost = (e: Event) => {
-    e.preventDefault(); // without this the browser never restores the context
-    if (lost) return;
-    lost = true;
-    stopLoop();
-    events.emit('context', 'lost');
-  };
-  const onRestored = () => {
-    if (!lost) return;
-    busy = true;
-    void (async () => {
-      try {
-        gfx.restore();
-        timer.restore();
-        text.restore();
-        if (trans) complete(false);
-        for (const h of hosts) if (h.ready) await h.restore();
-        registry.restore();
-        await warmUp(Math.max(0, cur), 'Restoring', hosts[cur] ?? null);
-      } catch (err) {
-        console.error('[deck] context restore failed', err);
-      } finally {
-        busy = false;
-        lost = false;
-        lastNow = -1;
-        stopLoop = startLoop(frame);
-        events.emit('context', 'restored');
-      }
-    })();
-  };
-  canvas.addEventListener('webglcontextlost', onLost);
-  canvas.addEventListener('webglcontextrestored', onRestored);
 
   const deck: Deck = {
     events,
@@ -681,7 +724,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         // flush per step: each step is a frame, so text poses restart from rest
         for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
           update(Math.min(1 / 60, seconds - t));
-          text.flush();
+          text.flush(textPpu());
         }
       },
       tier(t) {

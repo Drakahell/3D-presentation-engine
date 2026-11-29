@@ -1,5 +1,11 @@
 // Text system: fonts + shared glyph atlas + every live block. The deck calls
 // `flush()` once per frame between scene updates and rendering.
+//
+// Sharp overlay: when the deck renders below canvas resolution (dynamic
+// resolution) and no transition runs, screen text drawn into the scene's
+// output is not rasterised into that low-resolution target; it is queued and
+// drawn over the canvas after the upscale, at full resolution. Draw order among
+// the queued blocks is kept; they always end up above the rest of the frame.
 import type { Camera } from 'three';
 import type { Gfx, RenderTarget, Rgba } from '../gfx/gfx';
 import type { View } from '../gfx/view';
@@ -28,7 +34,12 @@ export interface Text {
 export interface TextSystem extends Text {
   /** A view whose blocks are disposed together (one per scene). */
   scoped(): Text & { dispose(): void };
-  flush(): void;
+  /** `ppu` = canvas pixels per logical unit (picks coverage glyph sizes). */
+  flush(ppu: number): void;
+  /** Screen text drawn into `target` is queued for drawOverlay() instead (null = off). */
+  setOverlayTarget(target: RenderTarget | null): void;
+  /** Draw the queued text over the canvas; `fade` 0..1 dims it like the present pass. */
+  drawOverlay(fade: number): void;
   /** After a WebGL context restore: upload the glyph atlas again. */
   restore(): void;
   dispose(): void;
@@ -58,7 +69,27 @@ export function createText(gfx: Gfx, view: View, fontOptions?: FontOptions): Tex
     return b;
   };
 
-  const draw: Text['draw'] = (target, list, opts = {}) => drawBlocks(gfx, view, target, list, opts.clear ?? false, opts.camera);
+  let overlayTarget: RenderTarget | null = null;
+  const queue: { block: TextBlock; camera: Camera | undefined }[] = [];
+  let queued = 0;
+
+  const draw: Text['draw'] = (target, list, opts = {}) => {
+    if (overlayTarget === null || target !== overlayTarget) {
+      drawBlocks(gfx, view, target, list, opts.clear ?? false, opts.camera);
+      return;
+    }
+    if (opts.clear) gfx.clear(target, opts.clear);
+    const arr: readonly TextBlock[] = Array.isArray(list) ? list : [list as TextBlock];
+    for (const block of arr) {
+      if (block.space !== 'screen' || !block.visible) continue;
+      const slot = queue[queued] ?? (queue[queued] = { block, camera: undefined });
+      slot.block = block;
+      slot.camera = opts.camera;
+      queued++;
+    }
+    // World-space blocks belong to the scene's 3D image: draw them now.
+    for (const block of arr) if (block.space === 'world') drawBlocks(gfx, view, target, block, false, opts.camera);
+  };
 
   return {
     fonts,
@@ -77,10 +108,26 @@ export function createText(gfx: Gfx, view: View, fontOptions?: FontOptions): Tex
         },
       };
     },
-    flush() {
+    setOverlayTarget(t) {
+      overlayTarget = t;
+    },
+    drawOverlay(fade) {
+      if (!queued) return;
+      if (fade < 0.999) {
+        for (let i = 0; i < queued; i++) {
+          const { block, camera } = queue[i]!;
+          const o = block.opacity;
+          block.opacity = o * (1 - fade);
+          drawBlocks(gfx, view, null, block, false, camera);
+          block.opacity = o;
+        }
+      }
+      queued = 0;
+    },
+    flush(ppu) {
       for (let pass = 0; pass < FLUSH_PASSES; pass++) {
         const gen = atlas.generation;
-        for (const b of blocks) b.sync(atlas, view.ppu);
+        for (const b of blocks) b.sync(atlas, ppu);
         if (atlas.generation === gen) break;
       }
       atlas.flush();

@@ -677,7 +677,7 @@ export class BlockImpl implements TextBlock {
 export function drawBlocks(
   gfx: Gfx,
   view: View,
-  target: RenderTarget,
+  target: RenderTarget | null,
   blocks: TextBlock | readonly TextBlock[],
   clear: readonly [number, number, number, number] | false,
   camera?: Camera,

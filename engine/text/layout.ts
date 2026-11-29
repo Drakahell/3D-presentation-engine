@@ -3,12 +3,12 @@
 // Units are logical stage units (the 1920x1080 frame); y grows downwards and
 // (0, 0) is the top-left corner of the layout box. Breakable whitespace just
 // advances the pen; every other character (no-break spaces included) is a glyph.
+import { parseColor, type ColorLike, type Rgb } from '../core/color';
 import type { GlyphAtlas } from './atlas';
 import type { Font, FontRegistry } from './fonts';
 
-export type Rgb = readonly [number, number, number];
-/** sRGB colour: [r, g, b] in 0..1 or '#rgb' / '#rrggbb'. */
-export type ColorLike = Rgb | string;
+// Colour helpers live in core/color; re-exported here for existing imports.
+export { parseColor, type ColorLike, type Rgb };
 
 export interface TextStyle {
   /** Font role (default 'text'). */
@@ -95,7 +95,6 @@ interface Item {
   word: number;
 }
 
-const WHITE: Rgb = [1, 1, 1];
 /** Breakable whitespace; no-break spaces (U+00A0, U+2007, U+202F) are part of the word. */
 const SPACE = /^[^\S\u00A0\u2007\u202F]$/u;
 /** A line may break after these characters even without a space. */
@@ -103,15 +102,6 @@ const SOFT_BREAK = /^[-‐–—/]$/u;
 /** A spaced dash never starts a line: it stays with the word before it. */
 const DASH = /^[–—]$/u;
 
-export function parseColor(c: ColorLike | undefined, fallback: Rgb = WHITE): Rgb {
-  if (c === undefined) return fallback;
-  if (typeof c !== 'string') return c;
-  let hex = c.trim().replace(/^#/, '');
-  if (hex.length === 3) hex = hex.replace(/./g, (d) => d + d);
-  const v = Number.parseInt(hex, 16);
-  if (hex.length !== 6 || Number.isNaN(v)) throw new Error(`bad colour "${c}"`);
-  return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
-}
 
 export function layoutText(content: TextContent, opts: LayoutOptions, fonts: FontRegistry, atlas: GlyphAtlas): Layout {
   const runs = typeof content === 'string' ? [content] : content;

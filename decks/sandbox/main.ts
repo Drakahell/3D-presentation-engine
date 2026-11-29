@@ -36,9 +36,12 @@ const deck = await createDeck({
   },
 });
 
-// `?t=2.5` fast-forwards the start position by 2.5 s (headless screenshots see the first frame only).
+// `?t=2.5` fast-forwards the start position by 2.5 s and pins full quality, for repeatable captures.
 const t = Number(new URLSearchParams(location.search).get('t'));
-if (deck && t > 0) deck.debug.step(t);
+if (deck && t > 0) {
+  deck.debug.tier(0); // captures: full resolution, whatever this machine measured
+  deck.debug.step(t);
+}
 
 if (import.meta.env.DEV && deck) {
   deck.events.on('move', (i) => console.debug(`[sandbox] ${i.id} ${i.beat + 1}/${i.beats}`));
