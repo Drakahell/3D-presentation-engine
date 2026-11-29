@@ -1,0 +1,21 @@
+{
+  "name": "webgl-decks",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node tools/cli.mjs dev",
+    "build": "node tools/cli.mjs build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vite-plugin-singlefile": "2.3.4"
+  }
+}

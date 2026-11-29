@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev-sandbox",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "sandbox"],
+      "port": 5173
+    },
+    {
+      "name": "dist",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tools/serve-dist.mjs", "4173"],
+      "port": 4173
+    }
+  ]
+}
