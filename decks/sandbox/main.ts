@@ -1,30 +1,16 @@
-import { boot, type Pass } from '@engine';
-import { ClampToEdgeWrapping, LinearFilter, NoColorSpace, Texture } from 'three';
-import paletteUrl from './assets/palette.svg?url';
-import fillFrag from './scenes/fill.frag.glsl';
+import { createDeck } from '@engine';
+import { lattice } from './scenes/lattice';
+import { orbits } from './scenes/orbits';
+import { prism } from './scenes/prism';
+import { veil } from './transitions/veil';
 
-async function loadTexture(url: string): Promise<Texture> {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const tex = new Texture(img);
-  tex.colorSpace = NoColorSpace; // shader linearises itself
-  tex.wrapS = tex.wrapT = ClampToEdgeWrapping;
-  tex.minFilter = tex.magFilter = LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-let fill: Pass;
-
-await boot({
+const deck = await createDeck({
   canvas: document.getElementById('stage') as HTMLCanvasElement,
-  async setup(gfx) {
-    fill = gfx.pass(fillFrag, { uPalette: await loadTexture(paletteUrl) });
-  },
-  frame(_gfx, time) {
-    fill.uniforms.uTime!.value = time;
-    fill.render();
-  },
+  scenes: [lattice, orbits, prism],
+  transitions: [veil],
 });
+
+if (import.meta.env.DEV && deck) {
+  deck.events.on('move', (i) => console.debug(`[sandbox] ${i.id} ${i.beat + 1}/${i.beats}`));
+  deck.events.on('cue', (c) => console.debug(`[sandbox] cue ${c.emit} in ${c.scene}`));
+}

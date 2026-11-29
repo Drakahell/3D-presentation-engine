@@ -1,21 +1,45 @@
-// Minimal graphics layer (stage 0): a three.js renderer on our own WebGL2
-// context and a fullscreen-pass helper. Render targets, post-processing and
-// quality control arrive in later stages.
+// Graphics layer: three.js renderer on our own WebGL2 context, an owned
+// render-target pool with parking, fullscreen passes, copy/draw/present.
+//
+// Colour convention: three's colour management is OFF. Shaders write the
+// values they mean; scenes deliver display-referred (sRGB-encoded) colour
+// into their output target, `present` only fades and dithers it.
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Color,
+  ColorManagement,
+  FloatType,
   GLSL3,
+  HalfFloatType,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  LinearSRGBColorSpace,
   Mesh,
+  NearestFilter,
+  NoBlending,
+  NormalBlending,
   OrthographicCamera,
   RawShaderMaterial,
   Scene,
   Sphere,
+  UnsignedByteType,
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
+  type Blending,
+  type Camera,
   type IUniform,
-  type WebGLRenderTarget,
+  type Object3D,
+  type Texture,
+  type TextureDataType,
 } from 'three';
+import copyFrag from './shaders/copy.glsl';
+import presentFrag from './shaders/present.glsl';
+
+ColorManagement.enabled = false;
 
 const VERT = `precision highp float;
 in vec2 position;
@@ -32,12 +56,40 @@ uniform vec2 uRes;
 uniform float uTime;
 `;
 
+export type RenderTarget = WebGLRenderTarget;
 export type Uniforms = Record<string, IUniform>;
+export type Rgba = readonly [number, number, number, number];
+
+export interface TargetOptions {
+  /** Size relative to the drawing buffer (ignored when width/height are given). */
+  scale?: number;
+  /** Fixed pixel size; fixed targets never resize or park. */
+  width?: number;
+  height?: number;
+  /** Texel type, default 'u8'. */
+  type?: 'u8' | 'half' | 'float';
+  depth?: boolean;
+  /** MSAA samples (0 = off). */
+  samples?: number;
+  filter?: 'linear' | 'nearest';
+  mips?: boolean;
+}
+
+export interface PassOptions {
+  blend?: 'none' | 'add' | 'alpha';
+  defines?: Record<string, string | number>;
+}
 
 export interface Pass {
   readonly uniforms: Uniforms;
-  render(target?: WebGLRenderTarget | null): void;
+  render(target?: RenderTarget | null): void;
   dispose(): void;
+}
+
+export interface DrawOptions {
+  /** Clear colour and depth first (default true). */
+  clear?: boolean;
+  color?: Rgba;
 }
 
 export interface Gfx {
@@ -46,37 +98,108 @@ export interface Gfx {
   /** Drawing-buffer size in pixels. */
   readonly size: Readonly<Vector2>;
   resize(width: number, height: number): void;
-  /** Fullscreen pass. `uniforms` values may be raw values or `{ value }`. */
-  pass(fragment: string, uniforms?: Record<string, unknown>): Pass;
+  /** Render target owned by this gfx's owner (see `scoped`). */
+  target(options?: TargetOptions): RenderTarget;
+  free(target: RenderTarget): void;
+  /** Fullscreen pass. Uniform values may be raw values or `{ value }`. */
+  pass(fragment: string, uniforms?: Record<string, unknown>, options?: PassOptions): Pass;
+  copy(src: RenderTarget | Texture, dst: RenderTarget | null): void;
+  draw(scene: Object3D, camera: Camera, target: RenderTarget | null, options?: DrawOptions): void;
+  clear(target: RenderTarget | null, color?: Rgba): void;
+  /** Final output to the canvas. */
+  present(src: RenderTarget, opts: { time: number; black: number }): void;
+  /** Same gfx whose new targets belong to `owner` (for parking). */
+  scoped(owner: object): Gfx;
+  /** Shrink (true) or restore (false) every resizable target of `owner`. */
+  park(owner: object, parked: boolean): void;
   dispose(): void;
 }
 
+const TYPES: Record<NonNullable<TargetOptions['type']>, TextureDataType> = {
+  u8: UnsignedByteType,
+  half: HalfFloatType,
+  float: FloatType,
+};
+const BLEND: Record<NonNullable<PassOptions['blend']>, Blending> = {
+  none: NoBlending,
+  add: AdditiveBlending,
+  alpha: NormalBlending,
+};
+
+interface TargetMeta {
+  scale: number;
+  fixed: boolean;
+  owner: object | null;
+  parked: boolean;
+}
+
+export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext | null {
+  return canvas.getContext('webgl2', {
+    alpha: false,
+    antialias: false,
+    depth: true,
+    stencil: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'high-performance',
+  });
+}
+
 export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): Gfx {
+  gl.getExtension('EXT_color_buffer_float');
+  gl.getExtension('OES_texture_float_linear');
+
   const renderer = new WebGLRenderer({ canvas, context: gl, antialias: false, alpha: false });
   renderer.autoClear = false;
-  renderer.setPixelRatio(1); // we size the drawing buffer in pixels ourselves
+  renderer.setPixelRatio(1); // the drawing buffer is sized in pixels by the deck
+  renderer.outputColorSpace = LinearSRGBColorSpace; // no implicit encode
 
   // One triangle covering the screen: no diagonal seam, fewer fragments than a quad.
   const triangle = new BufferGeometry();
   triangle.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
-  // three cannot derive bounds from 2-component positions; the pass is never culled anyway.
+  // three cannot derive bounds from 2-component positions; passes are never culled anyway.
   triangle.boundingSphere = new Sphere(new Vector3(), 1e6);
-  const camera = new OrthographicCamera();
+  const passCamera = new OrthographicCamera();
   const size = new Vector2(2, 2);
   const passes = new Set<Pass>();
+  const targets = new Map<RenderTarget, TargetMeta>();
+  const clearColor = new Color();
 
-  function pass(fragment: string, extra: Record<string, unknown> = {}): Pass {
+  const scaled = (n: number, s: number) => Math.max(1, Math.round(n * s));
+
+  function makeTarget(o: TargetOptions = {}, owner: object | null): RenderTarget {
+    const fixed = o.width !== undefined && o.height !== undefined;
+    const scale = o.scale ?? 1;
+    const filter = o.filter === 'nearest' ? NearestFilter : LinearFilter;
+    const t = new WebGLRenderTarget(fixed ? o.width! : scaled(size.x, scale), fixed ? o.height! : scaled(size.y, scale), {
+      type: TYPES[o.type ?? 'u8'],
+      depthBuffer: !!o.depth,
+      stencilBuffer: false,
+      samples: o.samples ?? 0,
+      magFilter: filter,
+      minFilter: o.mips ? LinearMipmapLinearFilter : filter,
+      generateMipmaps: !!o.mips,
+    });
+    targets.set(t, { scale, fixed, owner, parked: false });
+    return t;
+  }
+
+  function pass(fragment: string, extra: Record<string, unknown> = {}, options: PassOptions = {}): Pass {
     const uniforms: Uniforms = { uRes: { value: new Vector2() }, uTime: { value: 0 } };
     for (const [k, v] of Object.entries(extra)) {
       uniforms[k] = v !== null && typeof v === 'object' && 'value' in v ? (v as IUniform) : { value: v };
     }
+    const blend = options.blend ?? 'none';
     const material = new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: VERT,
       fragmentShader: FRAG_PROLOGUE + fragment,
       uniforms,
+      defines: options.defines ?? {},
       depthTest: false,
       depthWrite: false,
+      blending: BLEND[blend],
+      transparent: blend !== 'none',
     });
     const mesh = new Mesh(triangle, material);
     mesh.frustumCulled = false;
@@ -89,7 +212,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       render(target = null) {
         (uniforms.uRes!.value as Vector2).set(target ? target.width : size.x, target ? target.height : size.y);
         renderer.setRenderTarget(target);
-        renderer.render(scene, camera);
+        renderer.render(scene, passCamera);
       },
       dispose() {
         material.dispose();
@@ -100,19 +223,69 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
     return p;
   }
 
-  return {
+  const copyPass = pass(copyFrag, { tSrc: null });
+  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0 });
+
+  const isTarget = (x: RenderTarget | Texture): x is RenderTarget => (x as RenderTarget).isWebGLRenderTarget === true;
+
+  const api: Gfx = {
     renderer,
     gl,
     size,
     resize(width, height) {
       size.set(width, height);
       renderer.setSize(width, height, false);
+      for (const [t, m] of targets) if (!m.fixed && !m.parked) t.setSize(scaled(width, m.scale), scaled(height, m.scale));
+    },
+    target: (o) => makeTarget(o, null),
+    free(t) {
+      targets.delete(t);
+      t.dispose();
     },
     pass,
+    copy(src, dst) {
+      copyPass.uniforms.tSrc!.value = isTarget(src) ? src.texture : src;
+      copyPass.render(dst);
+    },
+    draw(scene, camera, target, { clear = true, color = [0, 0, 0, 1] } = {}) {
+      renderer.setRenderTarget(target);
+      if (clear) {
+        renderer.setClearColor(clearColor.setRGB(color[0], color[1], color[2]), color[3]);
+        renderer.clear(true, true, false);
+      }
+      renderer.render(scene, camera);
+    },
+    clear(target, color = [0, 0, 0, 1]) {
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(clearColor.setRGB(color[0], color[1], color[2]), color[3]);
+      renderer.clear(true, true, false);
+    },
+    present(src, { time, black }) {
+      presentPass.uniforms.tSrc!.value = src.texture;
+      presentPass.uniforms.uTime!.value = time;
+      presentPass.uniforms.uBlack!.value = black;
+      presentPass.render(null);
+    },
+    scoped(owner) {
+      const s = Object.create(api) as Gfx;
+      s.target = (o) => makeTarget(o, owner);
+      return s;
+    },
+    park(owner, parked) {
+      for (const [t, m] of targets) {
+        if (m.owner !== owner || m.fixed || m.parked === parked) continue;
+        m.parked = parked;
+        if (parked) t.setSize(2, 2);
+        else t.setSize(scaled(size.x, m.scale), scaled(size.y, m.scale));
+      }
+    },
     dispose() {
       for (const p of [...passes]) p.dispose();
+      for (const t of targets.keys()) t.dispose();
+      targets.clear();
       triangle.dispose();
       renderer.dispose();
     },
   };
+  return api;
 }
