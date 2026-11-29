@@ -7,7 +7,7 @@ import frag from './abyss.frag.glsl';
 export const abyss: SceneDef = {
   id: 'abyss',
   title: 'Abyss',
-  enter: { use: 'veil', params: { dir: [0, -1] } },
+  enter: { use: 'splinter', params: { cuts: 11 } },
   beats: [
     { dur: 2.2, hold: 2 },
     { dur: 1.8, hold: 3 },

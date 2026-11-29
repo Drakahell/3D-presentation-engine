@@ -8,7 +8,7 @@ import vert from './prism.vert.glsl';
 export const prism: SceneDef = {
   id: 'prism',
   title: 'Prism',
-  enter: 'fade',
+  enter: { use: 'veil', params: { dir: [1, 0.35] } },
   beats: [
     { dur: 1.3, hold: 2 },
     { dur: 2.2, hold: 2.5 },
@@ -36,6 +36,14 @@ export const prism: SceneDef = {
       uniforms: { uScale: { value: 0 }, uExplode: { value: 0 }, uWarm: { value: 0 } },
     });
     const mesh = new Mesh(geo, material);
+    // Handoff mask: the solid's silhouette (same vertex shader, flat white), half resolution.
+    const maskMaterial = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: vert,
+      fragmentShader: 'precision highp float; out vec4 o; void main() { o = vec4(1.); }',
+      uniforms: material.uniforms,
+    });
+    const maskTarget = gfx.target({ scale: 0.5 });
     const scene = new Scene();
     scene.add(mesh);
     const camera = new PerspectiveCamera(35, 16 / 9, 0.1, 50);
@@ -77,10 +85,24 @@ export const prism: SceneDef = {
         gfx.draw(scene, camera, target, { color: [0.012, 0.013, 0.02, 1] });
         gfx.copy(target, out);
       },
+      handoff: {
+        // Rendered on request, after this frame's render (camera and pose are current).
+        mask() {
+          scene.overrideMaterial = maskMaterial;
+          ring.visible = false;
+          gfx.draw(scene, camera, maskTarget, { color: [0, 0, 0, 1] });
+          scene.overrideMaterial = null;
+          ring.visible = true;
+          return { texture: maskTarget.texture };
+        },
+        palette: () => ({ colors: ['#cfd9ff', '#7f8fd8', '#ffb07a'] }),
+      },
       dispose() {
         geo.dispose();
         material.dispose();
+        maskMaterial.dispose();
         gfx.free(target);
+        gfx.free(maskTarget);
       },
     };
   },

@@ -426,7 +426,14 @@ coverage-глифы для мелкого экранного текста леж
   парковка, прогрев с экраном загрузки, обработка потери контекста.
 - Готово, когда: тяжёлая сцена держит 60 fps за счёт масштаба; переход между тяжёлыми сценами без фризов.
 
-**Этап 4 — система переходов**
+**Этап 4 — система переходов** — ✅ готово 2026-11-29 (`TransitionHost` вынесен из deck: порядок A/B,
+режимы реверса `mirror | own | ref`, окна linked, hurry, `needs: mips | linear | handoff:<kind>`, параметры по
+умолчанию, `dur` функцией; handoff — ленивые провайдеры сцены `handoff.{point,quad,mask,particles,depth,palette}`,
+вызываются после рендера сцены, ошибка → один лог и null; `fx` в контексте переходов и сцен: prepare (mips/linear),
+blur, flow, uv; чистые `squareToQuad/quadToSquare/polyClip` + `shaderlib/homography`; `debug.handoff(false)`
+для проверки fallback. В sandbox — `lens` (point + palette), `silhouette` (mask + blur), `splinter`
+(polyClip-осколки в 3D, point, реверс `own`). Аудио-привязка `audio` перенесена в этап 6, depth/msaa-хелперы —
+через `gfx.target({ depth, samples })`)
 - TransitionHost с `needs`, параметрами, linked enter/exit, handoff (quad/point/mask/particles/palette),
   хелперы fx. 2–3 **новых** эталонных перехода для проверки API (свои, не из референса).
 - Готово, когда: один переход с handoff и fallback работает в обе стороны, с ускорением по клику.

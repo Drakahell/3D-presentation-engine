@@ -2,6 +2,8 @@
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { Post, PostSystem } from '../gfx/post';
 import type { View } from '../gfx/view';
+import { createFx, type Fx } from '../fx/fx';
+import { checkHandoff, type HandoffInfo, type HandoffKind, type HandoffProvider, type Handoffs, type HandoffValues } from '../fx/handoff';
 import type { TransitionRef } from '../fx/transition';
 import type { Text, TextSystem } from '../text/text';
 import { createState, resetState, stepBeats, type BeatDef, type Cue, type PointerState, type SceneState } from './beats';
@@ -22,6 +24,8 @@ export interface SceneContext {
   text: Text;
   /** Post chains (bloom, tonemap, grade, grain…) whose targets belong to the scene. */
   post: Post;
+  /** Transition-style GPU helpers (blur, mips, ping-pong) whose targets belong to the scene. */
+  fx: Fx;
   /** Deterministic random stream, seeded by scene id (+ optional salt). */
   rng(salt?: number): () => number;
 }
@@ -46,6 +50,11 @@ export interface SceneInstance {
   restore?(): void | Promise<void>;
   /** Return true to consume the event (a click then does not advance). */
   pointer?(e: ScenePointerEvent, s: SceneState): boolean | void;
+  /**
+   * Data for transitions (focus point, mask, palette…), asked for lazily
+   * during a transition frame, after this scene rendered. See engine/fx/handoff.ts.
+   */
+  handoff?: HandoffProvider;
   dispose?(): void;
 }
 
@@ -78,6 +87,8 @@ export class SceneHost {
   private readonly gfx: Gfx;
   private readonly text: ReturnType<TextSystem['scoped']>;
   private readonly post: ReturnType<PostSystem['scoped']>;
+  private readonly fx: Fx;
+  private readonly handoffWarned = new Set<string>();
 
   constructor(
     readonly def: SceneDef,
@@ -88,6 +99,7 @@ export class SceneHost {
     this.gfx = deps.gfx.scoped(this);
     this.text = deps.text.scoped();
     this.post = deps.post.scoped(this.gfx);
+    this.fx = createFx(this.gfx, deps.view);
   }
 
   get ready(): boolean {
@@ -102,6 +114,7 @@ export class SceneHost {
         view: this.deps.view,
         text: this.text,
         post: this.post,
+        fx: this.fx,
         rng: (salt = 0) => rng(seed ^ Math.imul(salt + 1, 0x9e3779b1)),
       });
       await inst.init?.();
@@ -169,11 +182,30 @@ export class SceneHost {
     if (this.failed) this.deps.gfx.clear(out);
   }
 
+  /**
+   * The scene's handoff of `kind`, or null. A failing provider is logged once
+   * per kind and then treated as absent; the scene itself keeps running.
+   */
+  handoff<K extends HandoffKind>(kind: K, info: HandoffInfo): HandoffValues[K] | null {
+    const provider = this.inst?.handoff;
+    const fn = provider?.[kind] as ((s: SceneState, i: HandoffInfo) => Handoffs[K] | null | undefined) | undefined;
+    if (!fn || this.failed || this.parked || this.handoffWarned.has(kind)) return null;
+    try {
+      const v = fn.call(provider, this.state, info);
+      return v ? checkHandoff(kind, v) : null;
+    } catch (err) {
+      this.handoffWarned.add(kind);
+      console.warn(`[deck] scene "${this.def.id}" handoff "${kind}" failed; transitions use their fallback`, err);
+      return null;
+    }
+  }
+
   dispose(): void {
     this.inst?.dispose?.();
     this.inst = null;
     this.text.dispose();
     this.post.dispose();
+    this.fx.dispose();
   }
 
   /** A failing scene is logged once and then shown as black; the deck keeps running. */

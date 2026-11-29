@@ -27,9 +27,9 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   gfx/post.ts        post chain: bloom, CA, halation, exposure, tonemap, grade, LUT, vignette, grain
   gfx/quality.ts     dynamic resolution tiers, GPU timer
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
-  fx/                transition contract + registry; built-in cut and fade
+  fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
-  shaderlib/         GLSL library: color, hash, dither, noise, sdf
+  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography
   ui/                DOM fallback, loading screen
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, assets/
 tools/               CLI, Vite GLSL-include plugin, dist server
@@ -89,6 +89,54 @@ create({ text }) {
   scenes that shade in linear light.
 - `block.drawField(target)` renders the block's distance field for scene shaders.
 
+## Transitions
+
+```ts
+export const ripple: TransitionDef = {
+  id: 'ripple',
+  dur: 1.4,                                  // or ({ params, reverse }) => seconds
+  params: { power: 1 },                      // defaults; a scene's { use, params } overrides them
+  needs: ['mips', 'handoff:point'],          // A/B arrive mipmapped; reads a focus point
+  linked: { exit: [0, 0.6], enter: [0.3, 1] },  // windows of p for the scenes' s.exit / s.enter
+  reverse: 'mirror',                         // 'own' | 'mirror' | another ref, e.g. 'fade'
+  create({ gfx, fx }) {
+    const pass = gfx.pass(frag, { tA: null, tB: null, p: 0, uC: [0.5, 0.5] });
+    return {
+      render({ A, B, out, p, handoff }) {
+        const pt = handoff.first('point', 'a', 'b')?.value;   // null -> fallback
+        pass.uniforms.uC!.value = fx.uv(pt?.x ?? 960, pt?.y ?? 540);
+        // …
+        pass.render(out);
+      },
+    };
+  },
+};
+```
+
+- Frame: `A`, `B`, `out`, `p` (0 = A, 1 = B), `q` (time progress, 0 -> 1 both ways), `reverse`,
+  `time`, `dt`, `params`, scene states `a`/`b` and ids `ida`/`idb`, `handoff`.
+- Going back: `'mirror'` (default) replays with p 1 -> 0, A/B in deck order; `'own'` plays forward
+  again with A = the scene leaving; a ref uses another transition. `reverseScale` (0.55) shortens it.
+- Pressing again during a run speeds it up (`hurry`, default ×3.5) and queues the next step.
+- A transition's targets (its own, its `fx` slots, the prepared A/B copies) are parked at 2×2 whenever
+  it is not running: heavy effects (MSAA, depth) cost memory only during their run.
+- Warm-up renders each transition between the actual neighbours that use it (and the ref a scene
+  goes back with), with handoffs on and off, so masks, blur passes and fallback paths are compiled
+  before the show; neighbours warmed in the background get the same.
+- `needs`: `'mips'` (textureLod on A/B), `'linear'` (A/B in linear light, half float; write
+  display-referred `out` yourself), `'handoff:<kind>'` (documentation; handoffs are read lazily).
+- Handoff: a scene gives data through `handoff: { point(s, info) { return { x, y, r } } }` — kinds
+  `point`, `quad`, `mask` (texture, coverage in red), `particles`, `depth`, `palette` (positions in
+  logical stage units). Providers run on request after the scene rendered this frame; a provider that
+  throws or returns garbage is logged once and reads as null. **Every transition needs a fallback.**
+- `fx` (transitions and scenes): `prepare(src, { mips, linear })`, `blur(src, radius)` (separable
+  gaussian, radius in frame heights), `flow()` (ping-pong pair), `uv(x, y)`, `len(d)`. Targets are
+  cached per slot and owned by the caller. Pure helpers: `squareToQuad` / `quadToSquare`
+  (homography as a `mat3`, apply with `hgMap` / `hgCover` from `#include "homography"`),
+  `polyClip`, `polyArea`, `polyCentroid`.
+- Sandbox references: `lens` (point + palette, mips), `silhouette` (mask + blur), `splinter`
+  (polyClip shards in 3D, point, `reverse: 'own'`), `veil`.
+
 ## Post and quality
 
 ```ts
@@ -132,7 +180,8 @@ create({ gfx, post }) {
   `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
 Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
-Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at p,
+Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
+`__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
 (`null` = auto), `__deck.quality()` shows tier and timings. Sandbox: `?load=4` multiplies the raymarch
 steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `?t=2` in the URL for that,

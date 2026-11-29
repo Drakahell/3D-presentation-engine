@@ -5,12 +5,15 @@ import { lattice } from './scenes/lattice';
 import { orbits } from './scenes/orbits';
 import { prism } from './scenes/prism';
 import { type } from './scenes/type';
+import { lens } from './transitions/lens';
+import { silhouette } from './transitions/silhouette';
+import { splinter } from './transitions/splinter';
 import { veil } from './transitions/veil';
 
 const deck = await createDeck({
   canvas: document.getElementById('stage') as HTMLCanvasElement,
   scenes: [lattice, orbits, prism, type, abyss, ember],
-  transitions: [veil],
+  transitions: [veil, lens, silhouette, splinter],
   fonts: {
     roles: { serif: { family: 'Georgia, "Times New Roman", serif', weight: 400 } },
   },

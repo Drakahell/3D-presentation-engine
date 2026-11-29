@@ -6,7 +6,7 @@ import frag from './orbits.frag.glsl';
 export const orbits: SceneDef = {
   id: 'orbits',
   title: 'Orbits',
-  enter: { use: 'veil', params: { dir: [1, 0.35] } },
+  enter: 'lens',
   beats: [
     { dur: 1.4, delay: 0.3, hold: 2 },
     { dur: 2.8, hold: 2.5 },
@@ -29,6 +29,10 @@ export const orbits: SceneDef = {
       },
       render(out) {
         pass.render(out);
+      },
+      handoff: {
+        point: () => ({ x: 960, y: 540, r: 110 }),
+        palette: () => ({ colors: ['#e2557a', '#ffb36b', '#2a3f9e', '#fff1d6'] }),
       },
       dispose() {
         (u.uPalette!.value as { dispose(): void } | null)?.dispose();

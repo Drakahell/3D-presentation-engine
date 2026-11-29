@@ -19,7 +19,7 @@ const CODE = `title.show(s.k(0, 0, 1.6), [fx.blurIn(), fx.rise()], {
 export const type: SceneDef = {
   id: 'type',
   title: 'Type',
-  enter: { use: 'veil', params: { dir: [-1, 0.2] } },
+  enter: 'silhouette',
   beats: [
     { dur: 1.6, delay: 0.2, hold: 2 },
     { dur: 1.4, hold: 3 },
@@ -103,6 +103,18 @@ export const type: SceneDef = {
         u.uTime!.value = s.t;
         const fadeOut = 1 - ease.in2(s.exit);
         title.opacity = para.opacity = code.opacity = caption.opacity = fadeOut;
+      },
+      handoff: {
+        // Centre of the title's last word: splinter cracks from there.
+        point() {
+          const last = title.wordCount - 1;
+          const gs = title.glyphs.filter((g) => g.word === last);
+          if (!gs.length) return null;
+          // glyph centres are block-local: add the block's position minus its anchor offset
+          const x = gs.reduce((a, g) => a + g.cx, 0) / gs.length + title.x - title.anchor[0] * title.width;
+          const y = gs.reduce((a, g) => a + g.cy, 0) / gs.length + title.y - title.anchor[1] * title.height;
+          return { x, y, r: 80 };
+        },
       },
       render(out) {
         giant.drawField(field);

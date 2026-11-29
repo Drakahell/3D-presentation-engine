@@ -7,7 +7,9 @@
 // "early"/"late" are deck order, so a transition played backwards sees the
 // same A and B with p running 1 -> 0.
 import { builtinTransitions } from '../fx/builtin';
-import { TransitionRegistry, type TransitionDef, type TransitionInstance, type TransitionParams, type TransitionRef } from '../fx/transition';
+import { createFx } from '../fx/fx';
+import { TransitionHost } from '../fx/host';
+import { TransitionRegistry, type TransitionDef, type TransitionRef } from '../fx/transition';
 import { createContext, createGfx, type Gfx } from '../gfx/gfx';
 import { createPost, type PostOptions } from '../gfx/post';
 import { GpuTimer, Quality, type QualityInfo, type QualityOptions } from '../gfx/quality';
@@ -101,28 +103,16 @@ export interface Deck {
   quality(): QualityInfo;
   /** Development hooks; the stage-5 scrubber builds on these. */
   readonly debug: {
-    /** Hold the running (and any next) transition at p (0..1); null releases it. */
-    freeze(p: number | null): void;
+    /** Hold the running (and any next) transition at time progress q (0..1); null releases it. */
+    freeze(q: number | null): void;
+    /** false: transitions see no handoff data from scenes (checks their fallbacks); true restores. */
+    handoff(on: boolean): void;
     /** Run logic for `seconds` in fixed 1/60 s steps (deterministic; for captures and tests). */
     step(seconds: number): void;
     /** Pin a quality tier (0 = best); null resumes automatic choice. */
     tier(tier: number | null): void;
   };
   dispose(): void;
-}
-
-interface Active {
-  from: number;
-  to: number;
-  def: TransitionDef;
-  inst: TransitionInstance;
-  params: TransitionParams;
-  t: number;
-  dur: number;
-  speed: number;
-  reverse: boolean;
-  linked: boolean;
-  p: number;
 }
 
 interface GoOptions {
@@ -133,8 +123,6 @@ interface GoOptions {
 
 const NO_WEBGL2 =
   'This presentation needs WebGL 2. Open it in a current Chrome, Edge, Safari or Firefox on a computer.';
-/** Speed-up applied to a running transition when the presenter presses again. */
-const HURRY = 3.5;
 const DEFAULT_HOLD = 3;
 const HASH = /^#([^/]+)(?:\/(\d+))?$/;
 
@@ -168,7 +156,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let pinnedTier: number | null = null;
   /** Per scene: GPU ms of one frame at full resolution and detail (warm-up timing, then the GPU timer). */
   const cost = new Map<number, number>();
-  const registry = new TransitionRegistry([...builtinTransitions, ...(opts.transitions ?? [])], { gfx, view, text });
+  const registry = new TransitionRegistry([...builtinTransitions, ...(opts.transitions ?? [])], {
+    gfx,
+    view,
+    text,
+    fx: (owner) => createFx(gfx.scoped(owner), view),
+  });
+  const th = new TransitionHost(registry, gfx, view);
   const defaultTransition: TransitionRef = opts.defaultTransition ?? 'fade';
   const pointer: PointerState = { x: 960, y: 540, down: false };
 
@@ -190,14 +184,12 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const OUT = gfx.target({ type: 'half' });
 
   let cur = -1;
-  let trans: Active | null = null;
   let queued = false;
   let busy = false;
   let auto = false;
   let black = 0;
   let blackTarget = 0;
   let time = 0;
-  let frozen: number | null = null;
 
   // ---------- sizing / quality ----------
   // Canvas = CSS size x DPR (capped by maxPixels); render size = canvas x tier scale.
@@ -231,7 +223,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   // ---------- info / bookkeeping ----------
   const info = (): DeckInfo => {
-    const h = hosts[trans ? trans.to : Math.max(0, cur)]!;
+    const h = th.run ? th.run.to : hosts[Math.max(0, cur)]!;
     return {
       index: h.index,
       id: h.def.id,
@@ -240,7 +232,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       beats: h.state.n,
       count: hosts.length,
       notes: h.def.notes?.[h.state.beat] ?? '',
-      transitioning: trans !== null,
+      transitioning: th.run !== null,
       auto,
     };
   };
@@ -252,11 +244,45 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (location.hash !== hash) history.replaceState(null, '', hash);
   };
 
+  const inRun = (h: SceneHost) => th.run !== null && (h === th.run.from || h === th.run.to);
+
   const updateParking = () => {
     for (const h of hosts) {
-      const keep = Math.abs(h.index - cur) <= 1 || (trans !== null && (h.index === trans.from || h.index === trans.to));
+      const keep = Math.abs(h.index - cur) <= 1 || inRun(h);
       h.park(!keep);
     }
+  };
+
+  /** Refs a pair of neighbours uses: the later scene's enter and, if it differs, the one used going back. */
+  const pairRefs = (late: SceneHost): TransitionRef[] => {
+    const ref = late.def.enter ?? defaultTransition;
+    const back = th.reverseRef(ref);
+    return back ? [ref, back] : [ref];
+  };
+
+  /**
+   * Compile what a transition between two neighbours uses, including its
+   * handoff path and the scenes' providers (masks drawn with their own
+   * materials, blur passes…): render both scenes, then each transition once.
+   * Leaves both unparked; the caller parks them again.
+   */
+  const warmPair = (early: SceneHost, late: SceneHost): string[] => {
+    early.park(false);
+    late.park(false);
+    text.flush(textPpu());
+    early.render(A);
+    late.render(B);
+    const names: string[] = [];
+    for (const ref of pairRefs(late)) {
+      const name = typeof ref === 'string' ? ref : ref.use;
+      names.push(name);
+      try {
+        th.warm(ref, A, B, OUT, early, late, time);
+      } catch (err) {
+        console.error(`[deck] transition "${name}" warm-up failed`, err);
+      }
+    }
+    return names;
   };
 
   const prewarm = () => {
@@ -267,9 +293,15 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         h.init()
           .then(() => {
             // Compile its programs now (between frames), not on its first transition.
-            if (h.index !== cur && (!trans || (h.index !== trans.from && h.index !== trans.to))) {
+            if (h.index !== cur && !inRun(h)) {
               h.park(false);
               h.warm(B, () => text.flush(textPpu()));
+              // and the transition between it and the current scene (handoff path included)
+              const here = hosts[cur];
+              if (!th.run && here?.ready && Math.abs(h.index - cur) === 1) {
+                if (h.index > cur) warmPair(here, h);
+                else warmPair(h, here);
+              }
             }
             h.park(Math.abs(h.index - cur) > 1);
           })
@@ -286,30 +318,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   };
 
   // ---------- transitions ----------
-  /** [earlier host, later host, p in deck order] */
-  const ordered = (t: Active): [SceneHost, SceneHost, number] => {
-    const from = hosts[t.from]!;
-    const to = hosts[t.to]!;
-    return t.reverse ? [to, from, 1 - t.p] : [from, to, t.p];
-  };
-
   const complete = (runQueued: boolean) => {
-    const t = trans;
+    const t = th.finish();
     if (!t) return;
-    trans = null;
-    const from = hosts[t.from]!;
-    const to = hosts[t.to]!;
-    from.state.exit = 0;
-    from.state.enter = 1;
-    to.state.enter = 1;
-    to.state.exit = 0;
-    try {
-      from.inst?.exit?.(from.state);
-    } catch (err) {
-      console.error(`[deck] scene "${from.def.id}" exit failed`, err);
-    }
-    cur = t.to;
-    events.emit('transition:end', { from: from.def.id, to: to.def.id, name: t.def.id });
+    cur = t.to.index;
+    events.emit('transition:end', { from: t.from.def.id, to: t.to.def.id, name: t.def.id });
     moved();
     const again = runQueued && queued;
     queued = false;
@@ -320,7 +333,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (busy || to === cur || to < 0 || to >= hosts.length) return;
     busy = true;
     try {
-      if (trans) complete(false);
+      if (th.run) complete(false);
       if (to === cur) return;
       const next = hosts[to]!;
       await next.init();
@@ -335,15 +348,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       }
 
       const ref = use ?? (reverse ? hosts[cur]!.def.enter : next.def.enter) ?? defaultTransition;
-      const { def, inst, params } = registry.resolve(ref);
-      const dur = def.dur * (reverse ? (def.reverseScale ?? 0.55) : 1);
-      trans = { from: cur, to, def, inst, params, t: 0, dur, speed: 1, reverse, linked: def.linked ?? true, p: 0 };
+      const run = th.begin(hosts[cur]!, next, reverse, ref);
       // Both scenes render every frame now: make room before the first slow frame.
       if (quality.expect((cost.get(cur) ?? 0) + (cost.get(to) ?? 0))) applyQuality();
-      inst.start?.({ reverse, params });
-      events.emit('transition:start', { from: hosts[cur]!.def.id, to: next.def.id, name: def.id, reverse, dur });
-      if (dur <= 0) {
-        trans.p = 1;
+      events.emit('transition:start', { from: hosts[cur]!.def.id, to: next.def.id, name: run.def.id, reverse, dur: run.dur });
+      if (run.dur <= 0) {
         complete(true);
       } else {
         updateParking();
@@ -358,8 +367,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   // ---------- navigation ----------
   function advance(): void {
     if (busy) return;
-    if (trans) {
-      trans.speed = HURRY;
+    if (th.run) {
+      th.hurry();
       queued = true;
       return;
     }
@@ -376,8 +385,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   function back(): void {
     if (busy) return;
-    if (trans) {
-      trans.speed = HURRY;
+    if (th.run) {
+      th.hurry();
       queued = false;
       return;
     }
@@ -396,7 +405,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     const idx = typeof target === 'number' ? target : hosts.findIndex((h) => h.def.id === target);
     const h = hosts[idx];
     if (!h || busy) return;
-    if (trans) complete(false);
+    if (th.run) complete(false);
     const b = clamp(Math.round(beat), 0, h.state.n - 1);
     if (idx === cur) {
       h.reset(b, false);
@@ -428,22 +437,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     else advance();
   };
 
+  let lastDt = 0;
   const update = (dt: number) => {
     time += dt;
     black += (blackTarget - black) * (1 - Math.exp(-dt * 8));
     if (Math.abs(black - blackTarget) < 1e-3) black = blackTarget;
-    if (trans) {
-      if (frozen !== null) trans.t = frozen * trans.dur;
-      else trans.t += dt * trans.speed;
-      trans.p = clamp(trans.t / trans.dur);
-      const [early, late, p] = ordered(trans);
-      if (trans.linked) {
-        early.state.exit = p;
-        late.state.enter = p;
-      }
-      early.step(dt);
-      late.step(dt);
-      if (trans.p >= 1 && frozen === null) complete(true);
+    lastDt = dt;
+    if (th.run) {
+      if (th.update(dt)) complete(true);
     } else if (cur >= 0) {
       hosts[cur]!.step(dt);
       if (auto) autoStep();
@@ -453,12 +454,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const render = () => {
     if (cur < 0) return;
     let src = A;
-    if (trans) {
-      const [early, late, p] = ordered(trans);
-      early.render(A);
-      late.render(B);
-      trans.inst.render({ A, B, out: OUT, p, time, params: trans.params, a: early.state, b: late.state });
-      src = OUT;
+    if (th.run) {
+      src = th.render(A, B, OUT, time, lastDt);
     } else {
       // Below full resolution its screen text goes over the upscaled frame instead.
       text.setOverlayTarget(sharpText && gfx.scale < 1 ? A : null);
@@ -517,7 +514,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       gfx.restore();
       timer.restore();
       text.restore();
-      if (trans) complete(false);
+      if (th.run) complete(false);
       for (const h of hosts) if (h.ready) await h.restore();
       registry.restore();
       await warmUp(cur >= 0 ? cur : startAt.idx, 'Restoring', hosts[cur] ?? null);
@@ -564,13 +561,16 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     const loader = makeLoader?.() ?? null;
     const mode = opts.warm ?? 'all';
     const list = hosts.filter((h) => h.index === around || h === keep || (mode === 'all' ? true : mode === 'near' && Math.abs(h.index - around) <= 1));
+    // Transitions are warmed on the pairs of neighbours that use them (handoffs on and off);
+    // the default transition and 'fade' (jumps) once more on one scene.
+    const inList = new Set(list);
+    const pairs = mode === false ? [] : list.filter((h) => h.index > 0 && inList.has(hosts[h.index - 1]!));
     const refs = new Map<string, TransitionRef>();
     if (mode !== false) {
-      for (const h of list) if (h.index > 0) refs.set(JSON.stringify(h.def.enter ?? defaultTransition), h.def.enter ?? defaultTransition);
       refs.set(JSON.stringify(defaultTransition), defaultTransition);
-      refs.set('"fade"', 'fade'); // jumps
+      refs.set('"fade"', 'fade');
     }
-    const steps = list.length + refs.size + 1;
+    const steps = list.length + pairs.length + refs.size + 1;
     let done = 0;
     const tick = async (what: string) => {
       loader?.progress(++done / steps, what);
@@ -616,18 +616,34 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     }
     if (worst > 0) quality.pickInitial(worst, gfx.scale);
 
+    const far = (h: SceneHost) => h !== keep && Math.abs(h.index - around) > 1;
+    for (const late of pairs) {
+      const early = hosts[late.index - 1]!;
+      if (!early.ready || !late.ready) {
+        await tick('');
+        continue;
+      }
+      const names = warmPair(early, late);
+      gfx.present(OUT, { time, black: 0 });
+      // at most two far scenes hold full-size targets at a time
+      if (far(early)) early.park(true);
+      if (far(late)) late.park(true);
+      await tick(names.join(' · '));
+    }
+    const sample = keep ?? list[0] ?? hosts[0]!;
+    sample.park(false);
+    flushText();
+    sample.render(A);
     gfx.copy(A, B);
-    const st = (keep ?? list[0] ?? hosts[0]!).state;
     for (const ref of refs.values()) {
-      const { def, inst, params } = registry.resolve(ref);
+      const name = typeof ref === 'string' ? ref : ref.use;
       try {
-        inst.start?.({ reverse: false, params });
-        inst.render({ A, B, out: OUT, p: 0.5, time, params, a: st, b: st });
+        th.warm(ref, A, B, OUT, sample, sample, time);
         gfx.present(OUT, { time, black: 0 });
       } catch (err) {
-        console.error(`[deck] transition "${def.id}" warm-up failed`, err);
+        console.error(`[deck] transition "${name}" warm-up failed`, err);
       }
-      await tick(def.id);
+      await tick(name);
     }
 
     applyQuality();
@@ -651,13 +667,13 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (gpuMs !== null) {
       quality.gpu(gpuMs);
       // Learn the current scene's real cost (only frames with one scene on screen).
-      if (!trans && cur >= 0 && !quality.settling) {
+      if (!th.run && cur >= 0 && !quality.settling) {
         const full = quality.normalise(gpuMs);
         const prev = cost.get(cur);
         cost.set(cur, prev === undefined ? full : prev + (full - prev) * 0.05);
       }
     }
-    if (quality.frame(interval, trans !== null)) applyQuality();
+    if (quality.frame(interval, th.run !== null)) applyQuality();
     timer.begin();
     resize();
     update(dt);
@@ -693,7 +709,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
             if (e.type === 'down') pointer.down = true;
             if (e.type === 'up') pointer.down = false;
             const h = hosts[cur];
-            if (trans || !h?.inst?.pointer) return false;
+            if (th.run || !h?.inst?.pointer) return false;
             try {
               return h.inst.pointer(e, h.state) === true;
             } catch (err) {
@@ -717,8 +733,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     info,
     quality: () => quality.info(),
     debug: {
-      freeze(p) {
-        frozen = p === null ? null : clamp(p);
+      freeze(q) {
+        th.frozen = q === null ? null : clamp(q);
+      },
+      handoff(on) {
+        th.handoffs = on;
       },
       step(seconds) {
         // flush per step: each step is a frame, so text poses restart from rest

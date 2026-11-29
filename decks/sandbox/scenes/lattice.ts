@@ -29,6 +29,14 @@ export const lattice: SceneDef = {
       render(out) {
         pass.render(out);
       },
+      handoff: {
+        // The next scene opens where the presenter points (centre glow when the pointer is off stage).
+        point: (s) => {
+          const { x, y } = s.pointer;
+          return x >= 0 && x <= STAGE_W && y >= 0 && y <= STAGE_H ? { x, y, r: 30 } : { x: STAGE_W / 2, y: STAGE_H / 2, r: 60 };
+        },
+        palette: () => ({ colors: ['#1a2a8c', '#ff6b2e', '#ffd2a8'] }),
+      },
       dispose: () => pass.dispose(),
     };
   },

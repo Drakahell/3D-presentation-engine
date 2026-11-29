@@ -5,14 +5,35 @@ export type { BeatDef, Cue, PointerState, SceneState } from './core/beats';
 export { Emitter } from './core/events';
 export { clamp, ease, hashString, lerp, remap, rng, smoothstep, type Ease } from './core/math';
 export type {
+  StartInfo,
   TransitionContext,
   TransitionDef,
   TransitionFrame,
   TransitionInstance,
+  TransitionNeed,
   TransitionParams,
   TransitionRef,
+  Window,
 } from './fx/transition';
 export { cut, fade } from './fx/builtin';
+export type { BlurOptions, Flow, Fx, PrepareOptions } from './fx/fx';
+export { polyArea, polyCentroid, polyClip, quadToSquare, squareToQuad } from './fx/geom';
+export type {
+  HandoffDepth,
+  HandoffInfo,
+  HandoffKind,
+  HandoffMask,
+  HandoffPalette,
+  HandoffParticles,
+  HandoffPoint,
+  HandoffProvider,
+  HandoffQuad,
+  HandoffReader,
+  Handoffs,
+  HandoffValues,
+  Side,
+  Vec2,
+} from './fx/handoff';
 export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Uniforms } from './gfx/gfx';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
 export { showFallback } from './ui/fallback';
