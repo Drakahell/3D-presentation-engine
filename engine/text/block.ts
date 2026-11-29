@@ -175,6 +175,8 @@ export class BlockImpl implements TextBlock {
 
   /** Set by the text system after each upload: the next `show` starts from rest. */
   fresh = true;
+  /** Some unit is away from rest (a `show` call since the last reset). */
+  private posed = false;
 
   private layout!: Layout;
   private content: TextContent;
@@ -224,8 +226,8 @@ export class BlockImpl implements TextBlock {
     unitSeed: 0,
     rand: (k = 0) => hash01(this.seed, this.info.unitSeed, k),
   };
-  private ranks: number[] = [];
-  private ranksKey = '';
+  /** Stagger ranks per (unit kind, order); several `show` calls per frame reuse them. */
+  private readonly ranks = new Map<string, Map<string, number[]>>();
 
   constructor(
     content: TextContent,
@@ -326,6 +328,7 @@ export class BlockImpl implements TextBlock {
   }
 
   setColor(c: ColorLike): void {
+    this.style = { ...this.style, color: c }; // survives setText
     const [r, g, b] = parseColor(c);
     (this.u.uColor!.value as Vector3).set(r, g, b);
   }
@@ -360,6 +363,7 @@ export class BlockImpl implements TextBlock {
     }
     tint.fill(1);
     this.fresh = false;
+    this.posed = false;
     this.dynDirty = true;
   }
 
@@ -374,6 +378,7 @@ export class BlockImpl implements TextBlock {
     const spread = clamp(opts.stagger ?? 0.6, 0, 1);
     const len = Math.max(1 - spread, 1e-4);
     const ranks = this.rankOrder(by, opts.order ?? 'forward', count);
+    this.posed = true;
     const first = opts.only ? Math.max(0, opts.only[0]) : 0;
     const last = opts.only ? Math.min(count - 1, opts.only[1]) : count - 1;
     const info = this.info;
@@ -454,6 +459,8 @@ export class BlockImpl implements TextBlock {
   sync(atlas: GlyphAtlas, ppu: number): void {
     const raster = this.mode !== 'sdf';
     if (this.resolvedGen !== atlas.generation || (raster && this.resolvedPpu !== ppu)) this.resolve(ppu);
+    // Pose is rebuilt every frame: a frame without `show` means "at rest".
+    if (this.fresh && this.posed) this.reset();
     const g = this.geometry;
     if (this.staticDirty) {
       this.staticDirty = false;
@@ -540,8 +547,9 @@ export class BlockImpl implements TextBlock {
       this.meta.set([i, g.word, g.line, i / denom], i * 4);
     });
     for (const name of ['aMeta', 'aColor']) (this.geometry.getAttribute(name) as InstancedBufferAttribute).needsUpdate = true;
-    this.resolvedGen = -1;
-    this.ranksKey = '';
+    // Resolve now, not at the next flush: glyphs, units and counts must be valid for
+    // `show` and the metadata getters in the same frame as the constructor / setText.
+    this.resolve(this.deps.view.ppu);
     this.reset();
   }
 
@@ -637,12 +645,14 @@ export class BlockImpl implements TextBlock {
       block: [mk(0, L.glyphs.length)],
     };
     this.glyphs = L.glyphs.map((g, i) => ({ ch: g.ch, cx: this.gcx[i]!, cy: this.gcy[i]!, word: g.word, line: g.line, size: g.size }));
-    this.ranksKey = '';
+    this.ranks.clear();
   }
 
   private rankOrder(by: string, order: NonNullable<ShowOptions['order']>, n: number): number[] {
-    const key = `${by}:${order}:${n}`;
-    if (key === this.ranksKey) return this.ranks;
+    let byKind = this.ranks.get(by);
+    if (!byKind) this.ranks.set(by, (byKind = new Map()));
+    const cached = byKind.get(order);
+    if (cached?.length === n) return cached;
     const idx = Array.from({ length: n }, (_, i) => i);
     let ranks: number[];
     if (order === 'forward') ranks = idx;
@@ -658,8 +668,7 @@ export class BlockImpl implements TextBlock {
       ranks = new Array<number>(n);
       shuffled.forEach((u, r) => (ranks[u] = r));
     }
-    this.ranks = ranks;
-    this.ranksKey = key;
+    byKind.set(order, ranks);
     return ranks;
   }
 }

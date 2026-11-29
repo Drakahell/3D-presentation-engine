@@ -476,7 +476,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         frozen = p === null ? null : clamp(p);
       },
       step(seconds) {
-        for (let t = 0; t < seconds - 1e-9; t += 1 / 60) update(Math.min(1 / 60, seconds - t));
+        // flush per step: each step is a frame, so text poses restart from rest
+        for (let t = 0; t < seconds - 1e-9; t += 1 / 60) {
+          update(Math.min(1 / 60, seconds - t));
+          text.flush();
+        }
       },
     },
     dispose() {

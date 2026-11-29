@@ -1,8 +1,8 @@
 // Text layout: styled runs -> positioned glyphs, lines and words.
 //
 // Units are logical stage units (the 1920x1080 frame); y grows downwards and
-// (0, 0) is the top-left corner of the layout box. Only characters with ink
-// become glyphs; whitespace just advances the pen.
+// (0, 0) is the top-left corner of the layout box. Breakable whitespace just
+// advances the pen; every other character (no-break spaces included) is a glyph.
 import type { GlyphAtlas } from './atlas';
 import type { Font, FontRegistry } from './fonts';
 
@@ -96,9 +96,12 @@ interface Item {
 }
 
 const WHITE: Rgb = [1, 1, 1];
-const SPACE = /^\s$/u;
+/** Breakable whitespace; no-break spaces (U+00A0, U+2007, U+202F) are part of the word. */
+const SPACE = /^[^\S\u00A0\u2007\u202F]$/u;
 /** A line may break after these characters even without a space. */
 const SOFT_BREAK = /^[-‐–—/]$/u;
+/** A spaced dash never starts a line: it stays with the word before it. */
+const DASH = /^[–—]$/u;
 
 export function parseColor(c: ColorLike | undefined, fallback: Rgb = WHITE): Rgb {
   if (c === undefined) return fallback;
@@ -171,28 +174,43 @@ export function layoutText(content: TextContent, opts: LayoutOptions, fonts: Fon
   interface Line {
     items: Item[];
     hard: boolean;
+    /** Started by wrapping (not by the text start or a hard break). */
+    wrapped: boolean;
   }
-  const lines: Line[] = [{ items: [], hard: false }];
+  const lines: Line[] = [{ items: [], hard: false, wrapped: false }];
   let lineW = 0;
   let pendingSpace: Item | null = null;
   const pushLine = (hard: boolean) => {
     lines[lines.length - 1]!.hard = hard;
-    lines.push({ items: [], hard: false });
+    lines.push({ items: [], hard: false, wrapped: !hard });
     lineW = 0;
     pendingSpace = null;
   };
-  for (const it of items) {
+  /** Width that has to fit on the line together with word k: a following " —". */
+  const glued = (k: number): number => {
+    const sp = items[k + 1];
+    const d = items[k + 2];
+    return sp?.kind === 'space' && d?.kind === 'word' && DASH.test(d.chars[0]!.ch) ? sp.width + d.width : 0;
+  };
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k]!;
     const line = lines[lines.length - 1]!;
     if (it.kind === 'break') {
       pushLine(true);
       continue;
     }
     if (it.kind === 'space') {
-      if (line.items.length) pendingSpace = it; // leading spaces of a wrapped line are dropped
+      if (line.items.length) pendingSpace = it;
+      else if (!line.wrapped) {
+        // Indentation at the start of the text or after a hard break is kept; a wrapped line drops it.
+        line.items.push(it);
+        lineW += it.width;
+      }
       continue;
     }
     const spaceW: number = pendingSpace ? pendingSpace.width : 0;
-    if (line.items.length && lineW + spaceW + it.width > maxWidth) {
+    const keepDash = pendingSpace !== null && DASH.test(it.chars[0]!.ch);
+    if (line.items.length && !keepDash && lineW + spaceW + it.width + glued(k) > maxWidth) {
       pushLine(false);
     } else if (pendingSpace) {
       line.items.push(pendingSpace);
@@ -231,9 +249,11 @@ export function layoutText(content: TextContent, opts: LayoutOptions, fonts: Fon
     let desc = 0;
     let size = 0;
     let spaces = 0;
+    let seenWord = false;
     for (const it of l.items) {
       w += it.width;
-      if (it.kind === 'space') spaces++;
+      if (it.kind === 'space' && seenWord) spaces++; // indentation is not stretched
+      if (it.kind === 'word') seenWord = true;
       for (const c of it.chars) {
         const m = atlas.metrics(c.font);
         asc = Math.max(asc, m.ascent * c.size);
@@ -265,11 +285,13 @@ export function layoutText(content: TextContent, opts: LayoutOptions, fonts: Fon
     let x = align === 'center' ? (width - m.w) / 2 : align === 'right' ? width - m.w : 0;
     const x0 = x;
     const start = out.glyphs.length;
+    let seenWord = false;
     for (const it of l.items) {
       if (it.kind === 'space') {
-        x += it.width + extra;
+        x += it.width + (seenWord ? extra : 0);
         continue;
       }
+      seenWord = true;
       for (let j = 0; j < it.chars.length; j++) {
         const c = it.chars[j]!;
         out.glyphs.push({ ch: c.ch, font: c.font, size: c.size, x, y: baseline, advance: it.adv[j]!, color: c.color, word: it.word, line: li });

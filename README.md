@@ -76,9 +76,13 @@ create({ text }) {
   `createDeck({ fonts: { faces: [{ family, src }], roles: { serif: { family: 'Georgia, serif' } } } })`.
   Import font files with `?url` so builds inline them.
 - Glyphs are distance fields (crisp at any scale, `blur`/`dilate`/`outline`/`glow`); screen text below
-  18 px per em switches to coverage glyphs rasterised at the exact pixel size (`render: 'auto'`).
+  18 px per em switches to coverage glyphs rasterised at the exact pixel size (`render: 'auto'`);
+  those ignore `blur`/`dilate`/`outline`/`glow`, so `blurIn` on them is a plain fade.
 - `show(p, fx, { by: 'glyph' | 'word' | 'line' | 'block', stagger, order, only, time })` bends units
-  towards rest; calls in one frame compose. An effect is any `(unit, q, info) => void`.
+  towards rest; calls in one frame compose, and a frame without `show` draws the block at rest.
+  An effect is any `(unit, q, info) => void`.
+- Layout: leading spaces at the start and after a line break are kept (indent code), wrapped lines drop them;
+  no-break spaces (U+00A0, U+202F) never break; a spaced `—`/`–` stays with the word before it.
 - `space: 'world'` makes a 3D object (`block.object`) to add to a three.js scene; `linear: true` for
   scenes that shade in linear light.
 - `block.drawField(target)` renders the block's distance field for scene shaders.
@@ -86,7 +90,8 @@ create({ text }) {
 Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black.
 Dev console: `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at p,
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps. The sandbox accepts `?t=2` in the URL for that,
-so headless screenshots (which only see the first frame) can show a later moment:
+so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
+rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.
 
 ## Shaders
