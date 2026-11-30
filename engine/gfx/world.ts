@@ -17,6 +17,11 @@
 // pass decodes the result back into the multisampled buffer, then blended
 // materials (additive, alpha, custom) draw over it in linear light, depth-tested
 // against the opaque depth. `target` holds linear HDR either way.
+//
+// `target` is transient by default (gfx.ts: frame resources): it is valid from
+// `draw()` until the frame is presented, and the next frame starts from
+// another scene's pixels. A world whose scene reads the previous frame's
+// image or depth sets `persistent: true`.
 import {
   BufferAttribute,
   BufferGeometry,
@@ -68,6 +73,11 @@ export interface WorldOptions {
   msaaEncode?: boolean;
   /** Needed for `focus` (ctx.view). */
   view?: View;
+  /**
+   * Keep a target of its own whose content survives between frames (default
+   * false: a frame-scoped target from the deck's shared pool).
+   */
+  persistent?: boolean;
 }
 
 /** A camera pose; omitted fields keep the previous pose. */
@@ -90,7 +100,10 @@ export interface Shot extends Pose {
 export interface World {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
-  /** Linear HDR colour of the last draw (resolved), with `depthTexture`. */
+  /**
+   * Linear HDR colour of the last draw (resolved), with `depthTexture`. Transient
+   * unless `persistent`: read it in the frame that drew it.
+   */
   readonly target: RenderTarget;
   /**
    * Stage point (logical units) where the camera's look target appears, e.g.
@@ -125,9 +138,12 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const scene = new Scene();
   const camera = new PerspectiveCamera(o.fov ?? 35, 16 / 9, o.near ?? 0.05, o.far ?? 500);
   const samples = o.samples ?? 4;
-  const target = gfx.target({ type: 'half', samples, depthTexture: true, scale: o.scale });
+  const targetOpts = { type: 'half', samples, depthTexture: true, scale: o.scale } as const;
+  const own = o.persistent ? gfx.target(targetOpts) : null;
+  const lease = own ? null : gfx.transient(targetOpts);
+  const getTarget = (): RenderTarget => own ?? lease!.target;
   const clear = o.background ?? [0, 0, 0, 1];
-  const encoder = o.msaaEncode && samples > 0 ? createEncoder(gfx.renderer, target) : null;
+  const encoder = o.msaaEncode && samples > 0 ? createEncoder(gfx.renderer) : null;
   const clearEnc: Rgba = encoder ? encodeRgba(clear) : clear;
   const passes = new Set<Pass>();
   const invViewProj = new Matrix4();
@@ -136,6 +152,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
 
   const world: World = {} as World;
   const syncCamera = () => {
+    const target = getTarget();
     camera.aspect = target.width / Math.max(1, target.height);
     camera.updateProjectionMatrix();
     const f = world.focus;
@@ -151,14 +168,22 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
   };
 
+  // Warm-up compiles the world's programs before its first frame (gfx.compile).
+  const unregister = gfx.compiler(() => {
+    encoder?.prepare(scene);
+    // three compiles every material under the scene, hidden objects included
+    gfx.renderer.compile(scene, camera);
+  });
+
+  Object.defineProperty(world, 'target', { get: getTarget, enumerable: true });
   return Object.assign(world, {
     scene,
     camera,
-    target,
     focus: null,
     draw() {
       syncCamera();
-      if (encoder) encoder.draw(gfx, scene, camera, clearEnc);
+      const target = getTarget();
+      if (encoder) encoder.draw(gfx, scene, camera, target, clearEnc);
       else gfx.draw(scene, camera, target, { color: clear, label: 'world' });
       for (const p of passes) {
         const u = p.uniforms;
@@ -218,17 +243,21 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       camera.fov = pose.fov;
     },
     dispose() {
+      unregister();
       for (const p of [...passes]) p.dispose();
       encoder?.dispose();
-      gfx.free(target);
+      if (own) gfx.free(own);
+      lease?.dispose();
     },
-  } satisfies World);
+  } satisfies Omit<World, 'target'>) as World;
 }
 
 // ---------- msaaEncode ----------
 
 interface Encoder {
-  draw(gfx: Gfx, scene: Scene, camera: PerspectiveCamera, clear: Rgba): void;
+  draw(gfx: Gfx, scene: Scene, camera: PerspectiveCamera, target: RenderTarget, clear: Rgba): void;
+  /** Patch every opaque material under `scene` (hidden ones too), for compiling ahead. */
+  prepare(scene: Scene): void;
   dispose(): void;
 }
 
@@ -288,7 +317,7 @@ void main() {
   o = vec4(msaaDecode(c.rgb), c.a);
 }`;
 
-function createEncoder(renderer: WebGLRenderer, target: RenderTarget): Encoder | null {
+function createEncoder(renderer: WebGLRenderer): Encoder | null {
   // With render-to-texture MSAA the resolved texture is the attachment itself:
   // decoding it in place would be a feedback loop. Fall back to a plain resolve.
   if (renderer.extensions.has('WEBGL_multisampled_render_to_texture')) {
@@ -332,7 +361,14 @@ function createEncoder(renderer: WebGLRenderer, target: RenderTarget): Encoder |
   };
 
   return {
-    draw(gfx, scene, camera, clear) {
+    prepare(scene) {
+      scene.traverse((obj) => {
+        const m = (obj as Mesh).material as Material | Material[] | undefined;
+        if (!m) return;
+        for (const x of Array.isArray(m) ? m : [m]) if (isOpaque(x)) patchEncode(x);
+      });
+    },
+    draw(gfx, scene, camera, target, clear) {
       opaque.clear();
       blended.clear();
       scene.traverseVisible(sort);
@@ -374,13 +410,38 @@ export interface TextureOptions {
   mips?: boolean;
   /** Anisotropic filtering (default 8, clamped to the device). */
   anisotropy?: number;
+  /**
+   * Share one texture between every load of the same URL with the same options
+   * (default true): one decode, one copy in GPU memory. Do not change a shared
+   * texture's sampling settings; pass false for a private one to modify.
+   * Disposing a shared texture is safe: three uploads it again on its next use.
+   */
+  shared?: boolean;
 }
+
+/** Shared textures per renderer, by URL and options. */
+const textureCache = new WeakMap<WebGLRenderer, Map<string, Promise<Texture>>>();
 
 /**
  * Load an image (an inlined `?url` import in builds) as a texture. Await it in
  * a scene's `init()`; after a context restore set `needsUpdate = true` again.
+ * Loads of the same URL and options share one texture (see `shared`).
  */
-export async function loadTexture(gfx: Gfx, url: string, o: TextureOptions = {}): Promise<Texture> {
+export function loadTexture(gfx: Gfx, url: string, o: TextureOptions = {}): Promise<Texture> {
+  if (o.shared === false) return decodeTexture(gfx, url, o);
+  let cache = textureCache.get(gfx.renderer);
+  if (!cache) textureCache.set(gfx.renderer, (cache = new Map()));
+  const key = `${o.srgb ? 1 : 0}${o.repeatX === false ? 0 : 1}${o.mips === false ? 0 : 1}${o.anisotropy ?? 8}|${url}`;
+  let p = cache.get(key);
+  if (!p) {
+    p = decodeTexture(gfx, url, o);
+    cache.set(key, p);
+    p.catch(() => cache.delete(key)); // a failed load may be retried
+  }
+  return p;
+}
+
+async function decodeTexture(gfx: Gfx, url: string, o: TextureOptions): Promise<Texture> {
   const img = new Image();
   img.src = url;
   await img.decode();

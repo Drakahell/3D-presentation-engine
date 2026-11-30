@@ -327,7 +327,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   // Measurements: count allocations, compiles and instances in dev builds and on request.
   const glstats = import.meta.env.DEV || params.has('debug') || params.has('profile') ? instrumentGl(gl, canvas) : null;
-  const gfx = createGfx(canvas, gl, glstats);
+  // Dev checks (reads of transient targets before they are written) in dev builds and with ?debug.
+  const gfx = createGfx(canvas, gl, glstats, { checks: import.meta.env.DEV || params.has('debug') });
   const view = createView();
   const events = new Emitter<DeckEvents>();
   const text = createText(gfx, view, opts.fonts);
@@ -900,7 +901,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       refs.set(JSON.stringify(defaultTransition), defaultTransition);
       refs.set('"fade"', 'fade');
     }
-    const steps = list.length + pairs.length + refs.size + 1;
+    const steps = list.length + pairs.length + refs.size + 2;
     let done = 0;
     const tick = async (what: string) => {
       loader?.progress(++done / steps, what);
@@ -908,6 +909,25 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     };
     loader?.progress(0, label);
     await nextFrame();
+
+    // Programs first, all at once: init every scene (their loads overlap), create
+    // every transition the warm-up plays, then have the driver compile every
+    // program in parallel (KHR_parallel_shader_compile) instead of one by one at
+    // each first draw. Init errors are reported by the loop below.
+    await Promise.all(list.map((h) => h.init().catch(() => undefined)));
+    gfx.endFrame(); // targets scenes touched in init are not this frame's
+    if (mode !== false) {
+      for (const ref of [...pairs.flatMap(pairRefs), ...refs.values()]) {
+        try {
+          registry.resolve(ref);
+        } catch (err) {
+          console.error(`[deck] transition "${typeof ref === 'string' ? ref : ref.use}" create failed`, err);
+        }
+      }
+    }
+    const shaders = 'Compiling shaders';
+    await gfx.compile((n, total) => loader?.progress((done + (total ? n / total : 1)) / steps, shaders));
+    await tick(shaders);
 
     const measure = pinnedTier === null && (opts.quality?.initial ?? 'measure') === 'measure';
     for (const h of list) {

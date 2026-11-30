@@ -52,7 +52,7 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   core/beats.ts      beat progress model, k/seg/at helpers, cues
   core/input.ts      keys, click/tap, swipe, right-click, idle cursor
   core/math.ts       clamp/remap/ease/rng
-  gfx/gfx.ts         renderer, owned target pool with parking, pass, copy, draw, present
+  gfx/gfx.ts         renderer, owned targets with parking, shared transient pool, pass, copy, draw, present, compile
   gfx/post.ts        post chain: bloom, CA, halation, exposure, tonemap, grade, LUT, vignette, grain
   gfx/quality.ts     dynamic resolution tiers, GPU timer
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
@@ -94,6 +94,14 @@ await createDeck({ canvas, scenes: [scene], transitions: [myWipe] });
 - `s.enter` / `s.exit` follow the running transition, so a scene can take part in it.
 - Transitions get `A` (earlier scene), `B` (later scene) and `p` 0 -> 1; backwards they replay with p 1 -> 0.
 - Create GPU targets through `ctx.gfx` so the deck can park them when the scene is far away.
+- Worlds and post chains render through **transient** targets from one pool shared by the deck: a lease
+  lasts from first use in a frame until the frame is presented, so a frame holds at most two sets (two
+  scenes in a transition) instead of a set per live scene. Their content does not survive the frame:
+  write `chain.input` in full before blending into it, and read `world.target` in the frame that drew
+  it. A scene that builds on its previous frame asks for `createWorld(gfx, { persistent: true })` or
+  `post.chain(preset, overrides, { persistent: true })`. With `?debug` (and in dev) the deck warns when
+  a pass reads, or blends over, a transient target not yet written in the frame.
+  `gfx.transient(options)` gives scenes and transitions the same kind of target.
 - Colour management is off: shaders write the values they mean (`toLin`/`toSrgb` from `color`).
 
 ## Text
@@ -193,10 +201,10 @@ create({ gfx, view, post }) {
 }
 ```
 
-- `createWorld(gfx, { fov, near, far, samples, background, scale, view, msaaEncode })`: linear HDR (half
-  float, 4× MSAA by default) with `target.depthTexture`; three's colour management stays off, so light and
-  emissive values are linear for the post chain. `world.draw()` renders; copy `world.target` into
-  `chain.input` or composite it with a world pass.
+- `createWorld(gfx, { fov, near, far, samples, background, scale, view, msaaEncode, persistent })`: linear
+  HDR (half float, 4× MSAA by default) with `target.depthTexture`; three's colour management stays off, so
+  light and emissive values are linear for the post chain. `world.draw()` renders; copy `world.target` into
+  `chain.input` or composite it with a world pass. `target` is transient unless `persistent` (above).
 - `msaaEncode: true` resolves MSAA in an encoded space (`shaderlib/msaa.glsl`): a plain resolve averages
   in linear light, so the edge of anything much brighter than 1 on black stays a staircase after the
   tonemap. The world patches every opaque material to write `c / (1 + max(c))`, resolves, decodes back
@@ -210,8 +218,9 @@ create({ gfx, view, post }) {
   on 16:9, 4:3 and 21:9). `world.project(v)` gives the stage position of a world point (labels).
 - `world.pass(frag, uniforms, options)`: gets `tScene`, `tDepth`, `uInvViewProj`, `uCamPos`, `uNear`,
   `uFar`; `#include "camera"` for `viewRay(uv)`, `worldAt(uv, depth)`, `sceneDist(uv)`, `sphereHits`.
-- `loadTexture(gfx, url, { srgb, repeatX, mips, anisotropy })` (await in `init()`; after a context
-  restore set `needsUpdate`). `TargetOptions.depthTexture` gives any target a sampleable depth.
+- `loadTexture(gfx, url, { srgb, repeatX, mips, anisotropy, shared })` (await in `init()`; after a context
+  restore set `needsUpdate`). Loads of the same URL and options share one texture — one decode, one copy
+  in GPU memory (twelve stardust scenes use one 45 MB sky); `shared: false` for a texture to modify. `TargetOptions.depthTexture` gives any target a sampleable depth.
 - `SceneState.durs` holds each beat's duration (timelines that must finish inside their beat).
 - Varyings can be extrapolated slightly outside a triangle with MSAA: clamp before `pow`/`sqrt`, or a NaN
   turns into black blocks after bloom.
@@ -232,7 +241,8 @@ create({ gfx, post }) {
 - A chain starts neutral (AgX, nothing else). Looks belong to the deck:
   `createDeck({ post: { presets: { night: { bloom: {…}, grain: {…} } } } })`. All stages share one
   shader program; a stage with amount 0 costs nothing but its uniforms. Bloom runs only when
-  `bloom.strength` or `halation.amount` > 0.
+  `bloom.strength` or `halation.amount` > 0. `chain.input` and the bloom pyramid are transient
+  (`{ persistent: true }` as the third argument keeps an input of the chain's own).
 - `chain.params` is a plain object: tonemap `'agx' | 'aces' | 'soft' | 'none'`, exposure (EV),
   white balance, lift/gamma/gain, contrast, saturation, LUT (`parseCube(text)` of a `.cube?raw`
   import, or `lutFromFunction`), vignette, grain (canvas pixels), fade.
@@ -258,9 +268,13 @@ create({ gfx, post }) {
   Before a transition the tier drops ahead of time if the two scenes' known costs do not fit.
   Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })` (`initial`: a fixed tier
   for the first scene).
-- Warm-up: before the first frame every scene is rendered at every beat and every transition once,
-  behind a loading screen; each scene's last beat is timed (best of two frames) for its tier. Far scenes are parked
-  again right after their turn, so memory peaks at one scene's targets plus the start neighbourhood.
+- Warm-up: before the first frame every scene is initialised (loads overlap), every transition the
+  warm-up plays is created, and the programs of every pass and world are created at once
+  (`gfx.compile()`: hidden objects included, msaaEncode patches applied) so the driver compiles them in
+  parallel (`KHR_parallel_shader_compile`; the loader shows "Compiling shaders"). Then every scene is
+  rendered at every beat and every transition once; each scene's last beat is timed (best of two frames)
+  for its tier. Far scenes are parked again right after their turn. stardust on an RTX 5060: ready in
+  2.9 s in 1080p (was 8.0 s with a cold shader cache) and 3.4 s in 4K (was 10.0 s).
   `warm: 'near'` warms only the start scene's neighbours and the rest in the background.
 - Lost WebGL context (also while loading): the deck stops, waits for the restore, calls `restore()`
   on scenes and transitions (redraw anything baked once), warms up again and continues at the same

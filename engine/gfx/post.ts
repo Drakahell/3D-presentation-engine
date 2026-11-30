@@ -11,9 +11,13 @@
 //   const post = ctx.post.chain('film', { bloom: { strength: 0.6 } });
 //   update(s) { post.params.exposure = -1 + s.k(0, 0, 2); }
 //   render(out) { pass.render(post.input); post.render(out); }
+//
+// `input` and the bloom pyramid are transient (gfx.ts: frame resources): write
+// `input` in full each frame before blending into it. A scene that builds on
+// last frame's input (feedback) asks for `{ persistent: true }`.
 import { Vector2, Vector3, Vector4 } from 'three';
 import { parseColor, type ColorLike, type Rgb } from '../core/color';
-import type { Gfx, RenderTarget } from './gfx';
+import type { Gfx, RenderTarget, TargetOptions } from './gfx';
 import { identityLut, type Lut } from './lut';
 import bloomDownFrag from './shaders/post/bloom-down.glsl';
 import bloomUpFrag from './shaders/post/bloom-up.glsl';
@@ -56,7 +60,7 @@ export type PostPreset = { [K in keyof PostParams]?: PostParams[K] extends objec
 export interface PostChain {
   /** Live params; change them every frame if you like. */
   readonly params: PostParams;
-  /** Half-float target at the render size for the scene's linear HDR image. */
+  /** Half-float target at the render size for the scene's linear HDR image (transient unless persistent). */
   readonly input: RenderTarget;
   /** Merge a preset (by name) or values into params. */
   set(p: string | PostPreset): void;
@@ -65,9 +69,14 @@ export interface PostChain {
   dispose(): void;
 }
 
+export interface ChainOptions {
+  /** `input` keeps its content between frames (a target of the chain's own, parked with its scene). Default false. */
+  persistent?: boolean;
+}
+
 export interface Post {
-  /** New chain whose targets belong to the caller (parked with its scene). */
-  chain(preset?: string | PostPreset, overrides?: PostPreset): PostChain;
+  /** New chain; its targets come from the deck's shared pool unless `persistent`. */
+  chain(preset?: string | PostPreset, overrides?: PostPreset, options?: ChainOptions): PostChain;
   /** Named presets: 'neutral' plus the deck's own. */
   preset(name: string): PostPreset;
 }
@@ -232,30 +241,39 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
         dispose() {
           for (const c of [...live]) c.dispose();
         },
-        chain(base, overrides) {
+        chain(base, overrides, options = {}) {
           const params = defaultPostParams();
           if (base !== undefined) merge(params, typeof base === 'string' ? preset(base) : base);
           if (overrides) merge(params, overrides);
-          const input = owner.target({ type: 'half' });
-          const levels: RenderTarget[] = [];
-          for (let i = 0; i < LEVELS; i++) levels.push(owner.target({ type: 'half', scale: 0.5 ** (i + 1) }));
+          const inputOpts: TargetOptions = { type: 'half' };
+          const own = options.persistent ? owner.target(inputOpts) : null;
+          const lease = own ? null : owner.transient(inputOpts);
+          // The pyramid is rebuilt from the input every frame: always transient.
+          const levels = Array.from({ length: LEVELS }, (_, i) => owner.transient({ type: 'half', scale: 0.5 ** (i + 1) }));
+          const pyramid: RenderTarget[] = [];
           const chain: PostChain = {
             params,
-            input,
+            get input() {
+              return own ?? lease!.target;
+            },
             set(p) {
               merge(params, typeof p === 'string' ? preset(p) : p);
             },
-            render(out, src = input) {
+            render(out, src = chain.input) {
               gfx.profiler.push('post');
               const useBloom = params.bloom.strength > 0 || params.halation.amount > 0;
-              if (useBloom) bloom(levels, src, params);
-              composite(src, levels[0]!, out, params);
+              // Without bloom only the first level is touched: composite samples it (weight 0), so clear it.
+              for (let i = 0; i < (useBloom ? LEVELS : 1); i++) pyramid[i] = levels[i]!.target;
+              if (useBloom) bloom(pyramid, src, params);
+              else gfx.clear(pyramid[0]!);
+              composite(src, pyramid[0]!, out, params);
               gfx.profiler.pop();
             },
             dispose() {
               if (!live.delete(chain)) return;
-              owner.free(input);
-              for (const l of levels) owner.free(l);
+              if (own) owner.free(own);
+              lease?.dispose();
+              for (const l of levels) l.dispose();
             },
           };
           live.add(chain);

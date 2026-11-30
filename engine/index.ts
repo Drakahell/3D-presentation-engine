@@ -49,7 +49,7 @@ export type {
   Side,
   Vec2,
 } from './fx/handoff';
-export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Uniforms } from './gfx/gfx';
+export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Transient, Uniforms } from './gfx/gfx';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
 export { createWorld, loadTexture, type Pose, type Shot, type TextureOptions, type Vec3, type World, type WorldOptions } from './gfx/world';
 export { showFallback } from './ui/fallback';
@@ -61,7 +61,7 @@ export type { BlockOptions, GlyphView, ShowOptions, TextBlock } from './text/blo
 export type { ColorLike, LayoutOptions, Rgb, TextContent, TextRun, TextStyle } from './text/layout';
 export type { FontFaceSpec, FontOptions, FontRole } from './text/fonts';
 export { textFx, type FxInfo, type TextFx, type UnitState } from './text/fx';
-export type { Post, PostChain, PostOptions, PostParams, PostPreset } from './gfx/post';
+export type { ChainOptions, Post, PostChain, PostOptions, PostParams, PostPreset } from './gfx/post';
 export { identityLut, lutFromFunction, parseCube, type Lut } from './gfx/lut';
 export { DEFAULT_TIERS, type QualityInfo, type QualityOptions, type QualityTier } from './gfx/quality';
 export { defaultLoader, type Loader } from './ui/loader';

@@ -244,7 +244,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     const g = deck.gfx.glstats; // counters only: no profile report 12 times a second
     const mb = (b: number) => (b / 2 ** 20).toFixed(0);
     el('mem').textContent =
-      `targets ${t.targets} (${t.parked} parked) · ~${mb(t.bytes)} MB` +
+      `targets ${t.targets} (${t.parked} parked, ${t.pooled} pooled) · ~${mb(t.bytes)} MB` +
       (g ? ` · gl ${mb(g.textures + g.renderbuffers + g.buffers)} MB (tex ${mb(g.textures)}, rb ${mb(g.renderbuffers)}, buf ${mb(g.buffers)})` : '');
     if (profiling && now - profAt > 1000) {
       profAt = now;
