@@ -1,0 +1,28 @@
+{
+  "checks": [
+    {
+      "name": "static shadow while the camera orbits and 8 point lights move",
+      "at": "pbr/1@0.5",
+      "step": 0.1,
+      "frames": 30,
+      "section": "world:shadow",
+      "expect": "none"
+    },
+    {
+      "name": "static shadow under an animated custom surface (uTime in the fragment hook only)",
+      "at": "pbr/3@0.2",
+      "step": 0.1,
+      "frames": 30,
+      "section": "world:shadow",
+      "expect": "none"
+    },
+    {
+      "name": "cascades follow a moving camera",
+      "at": "pbr/2@0.5",
+      "step": 0.1,
+      "frames": 30,
+      "section": "world:shadow",
+      "expect": "every"
+    }
+  ]
+}

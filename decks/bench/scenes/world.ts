@@ -11,7 +11,7 @@ import frag from './world.frag.glsl';
 import vert from './world.vert.glsl';
 
 /** A lumpy rock: an icosphere pushed in and out by a smooth function of direction (same for every detail). */
-function rock(detail: number): BufferGeometry {
+export function rock(detail: number): BufferGeometry {
   const g = new IcosahedronGeometry(1, detail);
   const p = g.attributes.position!;
   const v = new Vector3();

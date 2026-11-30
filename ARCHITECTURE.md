@@ -257,6 +257,40 @@ SceneInstance {
 - **Floating origin** (`world.origin`): отрисовка со сдвигом сцен и камер на `-origin` (float64 на CPU),
   матрицы и позиции в шейдерах — около нуля.
 
+### 5.10 Свет, материалы, тени (`engine/world/`, этап 14)
+Свои `RawShaderMaterial` на GLSL движка, не `MeshStandardMaterial`: hot reload, `msaaEncode`, свои фрагменты и
+путь InstanceSet работают без особых случаев.
+- **Lights** (`lights.ts`, `world.lights`): до 4 направленных (первый — с тенью), до 8 точечных/сферических,
+  ambient, туман, окружение. Значения — в uniform-объектах, общих для всех материалов мира (одна запись на кадр
+  в `world.draw()`, позиции минус `origin`). Окружение — процедурное небо (градиент, свечение солнца,
+  софтбоксы) или equirect-текстура, префильтрованные PMREMGenerator three (куб с mip-уровнями по
+  шероховатости) при прогреве; после восстановления контекста — заново. Пресеты: `studio`, `space`,
+  `sunset`, `fog`.
+- **Шейдеры** (`shaderlib/lighting`, `ibl`, `shadow`, `lights`): GGX + Smith (height-correlated) + Шлик +
+  Ламберт, расширение блика для сферических источников (Karis); IBL — диффуз с самого шероховатого уровня,
+  спекуляр с уровня шероховатости, аналитический split-sum (без LUT), спекулярная окклюзия; тень —
+  аппаратное сравнение глубины, 12 отсчётов Пуассона с поворотом по IGN от пикселя (детерминированно),
+  смещение по геометрической нормали (`Surface.geometric`, не по normal map), смешивание каскадов на последней
+  десятой каждого. Для прозрачных — `lightsShadeSplit`: диффуз умножается на alpha, отражения и эмиссия нет
+  (предумноженное смешивание).
+  Файлы с include-guard: деки могут включать их в свои шейдеры рядом с материалами движка.
+- **Materials** (`materials.ts`, `world.mat`): `pbr` (metal/roughness как glTF, карты, normal map через
+  cotangent frame из производных) и `custom` — тот же шейдер плюс хуки `surface(inout Surface)` /
+  `vertex(...)`, дописанные к исходнику дословно (hot reload по подстроке работает). Определения
+  `INSTANCE_SET` (ставит `world.instances`), `INSTANCED` (three InstancedMesh), `SHADOW_DEPTH` (вариант для
+  карты теней).
+- **Shadows** (`shadows.ts`, `world.shadows`): один атлас глубины (1–3 каскада рядом), цвет — R8. `static` —
+  сфера вокруг заклинателей тени (или `bounds`); `csm` — сферы срезов пирамиды камеры (радиус не зависит от
+  поворота), центр привязан к текселю. Карта перерисовывается только при изменении подписи (пишется в один
+  буфер со сравнением на месте, без аллокаций; общий материал и геометрия описываются раз за проход): направление
+  света, камера (для каскадов), у каждого заклинателя — матрица, видимость, версии геометрии, версия
+  InstanceSet, значения uniform, влияющих на покрытие (у материалов движка — список из фабрики, у чужих — все
+  упомянутые в шейдерах; общие uniform света и per-draw значения InstanceSet исключены). Поэтому кадр —
+  функция сцены: seek и реверс точны, статичная сцена рисует тень один раз (`npm run test:passes`).
+  Заклинатели рисуются вариантом своего материала (те же шейдеры + `SHADOW_DEPTH`, без цвета); InstanceSet
+  отсекается и выбирает LOD для ортографической камеры света по размеру текселя карты; уровень точек не
+  отбрасывает тень. Пока карта рисуется, `tShadow` отвязан (никакой обратной связи).
+
 ---
 
 ## 6. Переходы (fx)
@@ -352,10 +386,11 @@ TransitionDef {
 - `camera` (лучи и мировые позиции из глубины для `world.pass`, пересечение луча со сферой);
 - `msaa` (кодирование цвета для MSAA-resolve, `msaaEncode`);
 - `instance` / `instance-fade` (материалы InstanceSet: данные инстанса из текстуры, решение LOD у порога,
-  дизер-фейд между уровнями, §5.9).
+  дизер-фейд между уровнями, §5.9);
+- `lighting` (Surface, GGX/Smith/Шлик/Ламберт, точечные и сферические источники), `ibl` (префильтрованное
+  окружение, split-sum), `shadow` (каскады, PCF Пуассона), `lights` (все источники мира + туман, §5.10).
 
-**Не сделано из плана:** `raymarch`, `lighting` (Lambert/GGX), `blur`, `warp`, `grade`, OKLab, blackbody —
-сцены пишут это у себя (план — ENGINE_ROADMAP этап 14). Деки держат свои библиотеки (`decks/stardust/lib/*.glsl`).
+**Не сделано из плана:** `raymarch`, `blur`, `warp`, `grade`, OKLab, blackbody — сцены пишут это у себя. Деки держат свои библиотеки (`decks/stardust/lib/*.glsl`).
 
 Сборка: `tools/vite-plugin-glsl.ts` разворачивает `#include` (относительные и из shaderlib), дедуплицирует.
 Dev: GLSL-модули самопринимающие (hot reload без перезагрузки показа). Сцена, упавшая с исключением, дальше
@@ -454,7 +489,7 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
   /fx          transition.ts, host.ts, handoff.ts, fx.ts, geom.ts, builtin.ts (cut, fade), shaders/
   /text        fonts, layout, atlas, sdf, block, fx, text, shaders/
   /world       instances.ts (InstanceSet), grid.ts, lod.ts, generators.ts + generate.ts + generate.worker.ts,
-               rig.ts, tracks.ts (§5.9)
+               rig.ts, tracks.ts (§5.9); lights.ts, materials.ts, shadows.ts, shaders/pbr.* (§5.10)
   /shaderlib   *.glsl (§8)
   /audio       engine.ts, worker.ts, synth.ts, dsp.ts
   /ui          show (обзор, справка, уведомления), presenter + link, loader, thumbs, stills, screens, fallback
@@ -465,12 +500,13 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
                scenes/*.ts + *.glsl (сцена — файл, не папка), transitions/, audio/ (sounds.ts,
                synth.worker.ts), lib/ (общие части деки), assets/ (+ CREDITS.md)
 /tools         cli.mjs (dev/build), vite-plugin-glsl.ts, browser.mjs, capture.mjs (захват и визуальные
-               тесты), stills.mjs, audio-test.mjs, show-test.mjs, serve-dist.mjs
-/tests         visual/<deck>/ (frames.json + эталоны PNG), audio/<deck>.json (хеши дублей)
+               тесты), stills.mjs, audio-test.mjs, show-test.mjs, passes-test.mjs, bench.mjs, serve-dist.mjs
+/tests         visual/<deck>/ (frames.json + эталоны PNG), audio/<deck>.json (хеши дублей),
+               passes/<deck>.json (проверки числа проходов), perf/<deck>/ (замеры)
 ```
 
 Команды (все работают): `npm run dev -- <deck>`, `build -- <deck> [--stills]` → `dist/<deck>.html`,
-`capture`, `test:visual`, `test:audio`, `test:show`, `typecheck` (см. README.md).
+`capture`, `test:visual`, `test:audio`, `test:show`, `test:passes`, `bench`, `typecheck` (см. README.md).
 
 ---
 
@@ -640,7 +676,11 @@ MSAA-resolve в закодированном пространстве с авт�
 **Этап 13 — World core** — ✅ готово 2026-11-30 (InstanceSet с чанковым отсечением и LOD, генераторы в воркере,
 rig камеры, tracks, слои, floating origin — §5.9; цифры и отличия от плана в ENGINE_ROADMAP §6)
 
-**Этапы 14+** (свет и материалы, пост v2 и TAA, переходы v2 и 3D-handoff, адаптивное качество v2,
+**Этап 14 — Свет и материалы** — ✅ готово 2026-12-01 (`world.lights` с пресетами и окружением, `world.mat`
+pbr/custom, `world.shadows` static/csm с перерисовкой только при изменениях — §5.10; цифры и отличия от плана в
+ENGINE_ROADMAP §6)
+
+**Этапы 15+** (пост v2 и TAA, переходы v2 и 3D-handoff, адаптивное качество v2,
 dev-инструменты v2) — в [ENGINE_ROADMAP.md](ENGINE_ROADMAP.md) §6.
 
 ---

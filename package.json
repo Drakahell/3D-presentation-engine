@@ -11,6 +11,7 @@
     "test:visual": "node tools/capture.mjs --test",
     "test:audio": "node tools/audio-test.mjs",
     "test:show": "node tools/show-test.mjs",
+    "test:passes": "node tools/passes-test.mjs",
     "bench": "node tools/bench.mjs"
   },
   "dependencies": {

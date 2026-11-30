@@ -65,6 +65,18 @@ export {
 export type { InstanceBuffers, InstanceSet, InstanceSetOptions, InstanceStats, InstanceWrite, LodLevel, Quat } from './world/instances';
 export type { RigKey, RigPose } from './world/rig';
 export { track, type TrackKey, type TrackPose } from './world/tracks';
+export {
+  toColor,
+  type DirectionalLight,
+  type LightColor,
+  type LightPreset,
+  type Lights,
+  type PointLight,
+  type PresetOptions,
+  type SkyOptions,
+} from './world/lights';
+export type { CustomGlsl, Materials, PbrMaterial, PbrOptions, PbrUniforms } from './world/materials';
+export type { ShadowOptions, Shadows } from './world/shadows';
 export { generate, generateNow } from './world/generate';
 export type {
   ClusterParams,

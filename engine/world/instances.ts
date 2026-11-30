@@ -19,6 +19,7 @@
 // data); writes are for placement and occasional changes — moving an instance
 // rebuilds the chunk grid (O(n log n): a sort by radius) before the next draw.
 import {
+  Box3,
   BufferAttribute,
   BufferGeometry,
   DataTexture,
@@ -40,6 +41,7 @@ import {
   Vector3,
   type Camera,
   type Material,
+  type OrthographicCamera,
   type ShaderMaterial,
 } from 'three';
 import { buildGrid, type ChunkGrid } from './grid';
@@ -131,6 +133,15 @@ export interface InstanceSet {
   /** Multiplies projected sizes for the LOD choice (< 1: coarser levels sooner). Default 1. */
   detail: number;
   visible: boolean;
+  /** Draw into the world's shadow map (world.shadows); mesh levels only, never 'points'. Default false. */
+  castShadow: boolean;
+  /** Grows with every change of instance data or count (write, fill, count): shadows re-render on it. */
+  readonly version: number;
+  /**
+   * Bounding box of instances 0..count-1 in set space (before the root and
+   * group transforms), radii included; empty when count is 0.
+   */
+  bounds(out?: Box3): Box3;
   write(i: number, w: InstanceWrite): void;
   /** Copy `b.count` instances starting at `offset`; count grows to cover them. */
   fill(b: InstanceBuffers, offset?: number): void;
@@ -140,7 +151,8 @@ export interface InstanceSet {
   readonly stats: InstanceStats;
   /**
    * Cull and choose levels for `camera` (world.draw does this). `height`: render
-   * height in pixels.
+   * height in pixels. An orthographic camera (a shadow map) measures sizes
+   * without perspective: pixels per world unit of its view.
    */
   prepare(camera: Camera, height: number): void;
   /** The GPU copy is gone (context restored): upload everything on the next draw (world does this). */
@@ -249,6 +261,9 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
 
   // ---- levels ----
   let pixels = 1;
+  /** The last prepare() was for an orthographic camera (sizes without distance). */
+  let ortho = false;
+  let version = 0;
   const owned: Material[] = [];
   const prepareMaterial = (m: ShaderMaterial) => {
     const defs = (m.defines ??= {});
@@ -259,7 +274,13 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     }
     m.userData.instanceSet = true;
     if (want) defs.INSTANCE_GROUPS = want;
+    // engine materials (world.mat) switch to the instance path on this
+    if (defs.INSTANCE_SET === undefined) {
+      defs.INSTANCE_SET = '';
+      m.needsUpdate = true;
+    }
     const u = m.uniforms;
+    u.uInstanceOrtho ??= { value: 0 };
     u.tInstances ??= { value: null };
     u.uInstanceStride ??= { value: 0 };
     u.uInstanceRadius ??= { value: 0 };
@@ -289,6 +310,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     u.uInstanceRadius!.value = baseRadius;
     u.uInstancePixels!.value = pixels;
     u.uInstanceDetail!.value = pixels * set.detail;
+    u.uInstanceOrtho!.value = ortho ? 1 : 0;
     (u.uInstanceModel!.value as Matrix4).copy(obj.matrixWorld);
     (u.uInstanceEye!.value as Vector3).setFromMatrixPosition(camera.matrixWorld);
     u.uInstanceLevel!.value = level;
@@ -340,6 +362,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     obj.frustumCulled = false; // culled by chunk here
     obj.visible = false;
     obj.onBeforeRender = (_r, _s, camera, _g, m) => bind(m as ShaderMaterial, i, obj, camera);
+    obj.userData.instanceLevel = true; // shadows.ts: the set decides, not the level mesh
     root.add(obj);
     return { list, attr, geo, obj, n: 0 };
   });
@@ -360,7 +383,21 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
 
   const q = new Quaternion();
   const eul = new Euler();
+  const bmin = new Vector3();
+  const bmax = new Vector3();
   let count = 0;
+  let castShadow = false;
+
+  function rebuild(): void {
+    grid = buildGrid(count, data, F, rad, chunk, margin);
+    gridDirty = false;
+    if (grid.count > CHUNK_SPAN) throw new Error(`instance set "${name}": more than ${CHUNK_SPAN} chunks (use a larger chunk)`);
+    if (visOrder.length < grid.count) {
+      visOrder = new Float64Array(grid.count);
+      visDmin = new Float64Array(grid.count);
+      visDmax = new Float64Array(grid.count);
+    }
+  }
 
   const radiusOf = (i: number) => {
     const o = i * F;
@@ -398,12 +435,35 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
       if (c !== count) {
         count = c;
         gridDirty = true;
+        version++;
       }
     },
     root,
     groups,
     detail: 1,
     visible: true,
+    get castShadow() {
+      return castShadow;
+    },
+    set castShadow(on: boolean) {
+      castShadow = on;
+      for (const l of levels) l.obj.castShadow = on && !(l.obj as Points).isPoints;
+    },
+    get version() {
+      return version;
+    },
+    bounds(out = new Box3()) {
+      out.makeEmpty();
+      if (count === 0) return out;
+      if (gridDirty || !grid) rebuild();
+      const { ctr, ext } = grid!;
+      for (let c = 0; c < grid!.count; c++) {
+        bmin.set(ctr[c * 3]! - ext[c * 3]!, ctr[c * 3 + 1]! - ext[c * 3 + 1]!, ctr[c * 3 + 2]! - ext[c * 3 + 2]!);
+        bmax.set(ctr[c * 3]! + ext[c * 3]!, ctr[c * 3 + 1]! + ext[c * 3 + 1]!, ctr[c * 3 + 2]! + ext[c * 3 + 2]!);
+        out.expandByPoint(bmin).expandByPoint(bmax);
+      }
+      return out;
+    },
     stats,
     write(i, w) {
       if (!(i >= 0 && i < capacity)) throw new RangeError(`instance set "${name}": write(${i}) outside 0..${capacity - 1}`);
@@ -444,6 +504,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
         for (let k = 0; k < n; k++) data[o + 12 + k] = w.data[k]!;
       }
       touch(i, i + 1);
+      version++;
       if (i >= count) {
         count = i + 1;
         gridDirty = true;
@@ -475,6 +536,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
         if (b.data) for (let d = 0; d < dataFloats; d++) data[o + 12 + d] = b.data[k * dataFloats + d]!;
       }
       touch(offset, offset + n);
+      version++;
       if (offset + n > count) count = offset + n;
       gridDirty = true;
     },
@@ -498,17 +560,8 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
         return;
       }
       upload();
-      if (gridDirty || !grid) {
-        grid = buildGrid(count, data, F, rad, chunk, margin);
-        gridDirty = false;
-        if (grid.count > CHUNK_SPAN) throw new Error(`instance set "${name}": more than ${CHUNK_SPAN} chunks (use a larger chunk)`);
-        if (visOrder.length < grid.count) {
-          visOrder = new Float64Array(grid.count);
-          visDmin = new Float64Array(grid.count);
-          visDmax = new Float64Array(grid.count);
-        }
-      }
-      const gr = grid;
+      if (gridDirty || !grid) rebuild();
+      const gr = grid!;
       stats.chunks = gr.count;
 
       // set space -> world, per group
@@ -527,6 +580,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
       viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       frustum.setFromProjectionMatrix(viewProj);
       cam.setFromMatrixPosition(camera.matrixWorld);
+      ortho = (camera as OrthographicCamera).isOrthographicCamera === true;
       pixels = (camera.projectionMatrix.elements[5]! * height) / 2;
       const K = pixels * set.detail;
 
@@ -569,8 +623,9 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
         const ax = Math.abs(ex - x), ay = Math.abs(ey - y), az = Math.abs(ez - z);
         const qx = Math.max(0, ax - hx), qy = Math.max(0, ay - hy), qz = Math.max(0, az - hz);
         const dist = Math.sqrt(qx * qx + qy * qy + qz * qz);
-        visDmin[c] = Math.max(1e-6, dist);
-        visDmax[c] = Math.sqrt((ax + hx) ** 2 + (ay + hy) ** 2 + (az + hz) ** 2);
+        // orthographic: projected size does not depend on distance (sizes measured as at distance 1)
+        visDmin[c] = ortho ? 1 : Math.max(1e-6, dist);
+        visDmax[c] = ortho ? 1 : Math.sqrt((ax + hx) ** 2 + (ay + hy) ** 2 + (az + hz) ** 2);
         // sort key: distance in 1/16 units above the chunk index (a native numeric sort, no comparator)
         visOrder[nv++] = Math.min(Math.floor(dist * 16), 2 ** 31) * CHUNK_SPAN + c;
       }

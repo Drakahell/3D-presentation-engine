@@ -15,6 +15,7 @@ npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captu
 npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
 npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
 npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
+npm run test:passes -- bench             # render-pass counts over time: a static shadow is drawn once, cascades follow the camera
 npm run bench -- stardust                # performance on this machine's GPU: every beat and transition (see below)
 npm run bench -- bench --sections        # the stress deck, with GPU ms per pass
 npm run bench -- stardust --check        # compare with tests/perf/stardust/<machine>@1920x1080.json (--save writes it)
@@ -61,19 +62,22 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
   audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
-  world/             world core: InstanceSet (chunk grid, LOD), generators + worker, camera rig, tracks
+  world/             world core: InstanceSet (chunk grid, LOD), generators + worker, camera rig, tracks;
+                     lights (presets, environment), materials (pbr, custom hooks), shadows (static, cascades)
   shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling),
-                     camera, msaa, instance + instance-fade (InstanceSet materials)
+                     camera, msaa, instance + instance-fade (InstanceSet materials),
+                     lighting (GGX/Smith/Schlick/Lambert), ibl, shadow, lights (a world's light in a shader)
   ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
                      runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
   gfx/profiler.ts    frame profiler: GPU ms per labelled section, CPU ms, draw counters (debug.profile)
   gfx/glstats.ts     GL counters for measurements: GPU memory requested, compile time, instances drawn
   dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, audio/, assets/
-tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio and show tests
+tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio, show and pass tests
 tests/visual/<deck>/ frames.json + baseline PNGs
 tests/audio/<deck>.json  stored hashes of every sound take (npm run test:audio)
 tests/perf/<deck>/   benchmark results per machine and size (npm run bench -- <deck> --save)
+tests/passes/<deck>.json  render-pass count checks over time (npm run test:passes)
 ```
 
 ## Writing a deck
@@ -276,6 +280,55 @@ update(s) { world.rig(s, { pos: [0, 400, 1500], look: [0, 0, 0] }, [{ beat: 1, p
 - `world.origin` (`Vector3`, float64): drawing happens shifted by `-origin`, so positions in shaders stay
   near 0 and keep float32 precision 10⁶ units out. The camera and objects stay in world units; uniforms in
   world units that a shader compares with positions (an eye position for fog) must subtract `origin`.
+
+### Light, materials, shadows (`world.lights`, `world.mat`, `world.shadows`)
+
+```ts
+const { lights, mat } = world;
+lights.preset('studio');                                    // or 'space' | 'sunset' | 'fog'; { intensity, rotation, fog }
+lights.point({ position: [0, 3, 0], color: 0xffaa66, intensity: 40, range: 20, radius: 0.3 });
+world.shadows({ mode: 'static', size: 2048 });              // or { mode: 'csm', cascades: 3, distance: 300 }
+const steel = mat.pbr({ color: 0x8a8f99, metalness: 1, roughness: 0.3 });
+const glow = mat.custom({ vertex: twistGlsl, fragment: bandsGlsl }, { uniforms: { uGlow: new Color(4, 1.4, 0.4) } });
+mesh.castShadow = true; rocks.castShadow = true;            // casters opt in, as in three
+update(s) { mat.time = s.t; }                               // uTime of every material of the world
+```
+
+- `world.lights`: up to 4 directional lights (`direction` towards the light; the first is the shadowed one), up
+  to 8 point or sphere lights (`range` fades to zero, `radius` widens highlights; more lights than that are
+  ignored with a warning), `ambient`, `fog` (colour,
+  density), and an environment: `sky({ zenith, horizon, ground, sun, boxes })` (procedural, studio softboxes)
+  or `environment(equirectTexture)`, prefiltered for roughness by three's PMREMGenerator at warm-up (again
+  after a context restore; a texture still loading is built once it has loaded); `env.intensity`, `env.rotation`. Units are three's physical ones: directional
+  intensity is irradiance (≈ π lights white to its albedo), point intensity is candela. Colours as numbers or
+  strings are sRGB, arrays and `Color`s linear. Values are read at every draw — animate them directly.
+- `world.mat.pbr(options)`: a `RawShaderMaterial` on the engine's GLSL (shaderlib `lighting`: GGX, Smith,
+  Schlick, Lambert; `ibl`; `shadow`; `lights`), metal/roughness as glTF: `color`, `map` (sRGB), `roughness`,
+  `metalness`, `orm` (occlusion/roughness/metalness), `normalMap` (no tangents needed), `emissive` (+ map),
+  `opacity` / `transparent` (premultiplied: the body fades with opacity, reflections and emission do not, so
+  glass keeps its highlights), `alphaTest`, `side`, `fog`. `instanced: true` for three's `InstancedMesh`; as
+  an InstanceSet material it switches to the instance path by itself (LOD fade, points level). Works with
+  `msaaEncode` and hot reload like any material; not `MeshStandardMaterial`.
+- `world.mat.custom(glsl, options)`: the same plus hooks — fragment `void surface(inout Surface s)` (albedo,
+  roughness, metalness, normal, emission, alpha, `discard`), vertex `void vertex(inout vec3 position, inout
+  vec3 normal, inout vec2 uv)` (object space). Hooks declare their own uniforms (values in `uniforms`) and may
+  `#include` shaderlib files. A hand-written material gets the world's light with `#include "lights"`,
+  `lightsShade(s)`, `lightsFog(c, pos, eye)` and `{ ...world.lights.uniforms }`.
+- `world.shadows({ mode, size, cascades, distance, split, reach, bounds, margin, bias, normal, softness, strength })`:
+  one depth map over the casters (`'static'`, default) or 2–3 cascades following the camera (`'csm'`,
+  texel-snapped, blended over the last tenth of each), sampled with a rotated 12-tap Poisson PCF, offset along
+  the geometric normal (not the normal map's). `margin` grows automatic static bounds for vertex-shader
+  displacement. The map is re-drawn only when what it shows
+  changed: the light direction, the camera (cascades), or a caster's transform, visibility, geometry,
+  instance data or a uniform its shaders use for coverage — so a static scene draws it once and a frame
+  stays a function of the scene (seek and reverse are exact). The check writes the casters' state into one
+  buffer, compared in place, each shared material described once: ~0.06 µs per caster per frame (RTX 5060:
+  +0.6 ms CPU for 10 000 separate meshes). `shadows.invalidate()` for changes it cannot
+  see; `shadows.renders` counts draws. InstanceSets in the map are culled and LOD-chosen for the light by
+  shadow-map texel size; their points level does not cast. `null` turns shadows off.
+- Bench `pbr` (RTX 5060, 1080p): the `lights` scene on engine materials with IBL and a static shadow 2.2 ms GPU
+  (three's version 1.6 ms, re-drawing its shadow every frame); 20 000 rocks at sunset with 3 cascades 1.1 ms
+  held, 2.9 ms in flight (1.5 ms of it re-drawing the cascades), CPU ≤ 0.6 ms.
 
 ## Post and quality
 
@@ -509,6 +562,11 @@ only match that way). Tier 0 is pinned and logic paused.
   are reported as stale (`--update` removes them). A failing run lists the uncommitted changes in the deck,
   engine and tools it was built from.
   Run tests on a tree you are not editing: they build what is on disk at that moment.
+- `npm run test:passes -- <deck> [--no-build] [--gpu]` reads `tests/passes/<deck>.json`: from an address, logic
+  steps `step` seconds (`debug.step`) before each of `frames` rendered frames, and a profiler section must run in
+  none or every one of them (`"expect": "none" | "every"`). Bench: the static shadow of `pbr` is not re-drawn
+  while the camera and 8 lights move or a surface animates; its cascades are re-drawn every frame of a flight.
+  Frames the profiler drops (a disjoint timer event) are not counted.
 
 ## Shaders
 

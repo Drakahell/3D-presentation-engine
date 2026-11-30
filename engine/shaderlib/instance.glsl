@@ -25,6 +25,8 @@
 // the instance (with its fade) or culls it — scale 0 collapses its triangles,
 // and its reference tells instanceFade() to discard (points).
 
+#ifndef SHADERLIB_INSTANCE
+#define SHADERLIB_INSTANCE
 precision highp sampler2D;
 
 uniform sampler2D tInstances;
@@ -38,6 +40,8 @@ uniform float uInstanceDetail;
 /** Set space -> render space, and the eye in render space (for the LOD decided here). */
 uniform mat4 uInstanceModel;
 uniform vec3 uInstanceEye;
+/** 1: an orthographic view (shadow map): sizes do not shrink with distance. */
+uniform float uInstanceOrtho;
 /** The level this draw is, and the band edges of the set's thresholds (engine/world/lod.ts). */
 uniform int uInstanceLevel;
 uniform int uInstanceBands;
@@ -96,7 +100,8 @@ float instanceRadius(Instance it) {
 uint instanceDecide(Instance it) {
   vec3 w = (uInstanceModel * vec4(instanceGrouped(it, it.pos), 1.)).xyz;
   float r = instanceRadius(it);
-  float px = r * uInstanceDetail / max(distance(w, uInstanceEye), 1e-6);
+  float d = uInstanceOrtho > .5 ? 1. : max(distance(w, uInstanceEye), 1e-6);
+  float px = r * uInstanceDetail / d;
   int t = 0;
   for (; t < 8; t++) {
     if (t >= uInstanceBands || px > uInstanceLo[t]) break; // inside or above band t
@@ -155,3 +160,4 @@ vec3 instanceNormal(Instance it, vec3 n) {
 float instancePointSize(Instance it, float depth) {
   return max(1., 2. * instanceRadius(it) * uInstancePixels / max(depth, 1e-3));
 }
+#endif

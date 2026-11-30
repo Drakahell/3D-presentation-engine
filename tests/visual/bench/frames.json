@@ -12,10 +12,16 @@
     "world/3@2.0167",
     "world/3@4.5",
     "lights",
+    "pbr/1",
+    "pbr/2@3",
+    "pbr/2@5.5",
+    "pbr/3",
     "glass",
     "text3d",
     "space>lights@0.5",
     "space>world@0.5",
-    "world>lights@0.5"
+    "world>lights@0.5",
+    "lights>pbr@0.5",
+    "pbr>glass@0.5"
   ]
 }

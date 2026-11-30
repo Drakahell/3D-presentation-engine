@@ -13,6 +13,8 @@
 // sides -> no holes, no doubled pixels. The hash depends on the pixel and the
 // instance id only, so a frame is a pure function of the camera (seek-safe).
 
+#ifndef SHADERLIB_INSTANCE_FADE
+#define SHADERLIB_INSTANCE_FADE
 uint instanceHash(uvec3 v) {
   v = v * 1664525u + 1013904223u;
   v.x += v.y * v.z;
@@ -32,3 +34,4 @@ void instanceFade(uint ref) {
   bool coarse = (ref >> 31u) != 0u;
   if (coarse ? h >= f : h < f) discard;
 }
+#endif

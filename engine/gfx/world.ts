@@ -23,6 +23,11 @@
 // world.layer() for depth ranges too wide for one camera, world.origin for
 // coordinates too large for float32 (camera-relative rendering).
 //
+// Light and materials (engine/world, stage 14): world.lights (directional,
+// point and sphere lights, environment, fog, presets), world.mat (pbr and
+// custom materials on the engine's GLSL), world.shadows() (a static map or
+// cascades for the first directional light, re-drawn only when it changes).
+//
 // `target` is transient by default (gfx.ts: frame resources): it is valid from
 // `draw()` until the frame is presented, and the next frame starts from
 // another scene's pixels. A world whose scene reads the previous frame's
@@ -56,6 +61,9 @@ import type { SceneState } from '../core/beats';
 import { ease as easing, lerp, type Ease } from '../core/math';
 import msaaGlsl from '../shaderlib/msaa.glsl';
 import { createInstanceSet, type InstanceSet, type InstanceSetOptions } from '../world/instances';
+import { createLights, type Lights } from '../world/lights';
+import { createMaterials, type Materials } from '../world/materials';
+import { createShadows, createShadowUniforms, type ShadowOptions, type Shadows, type ShadowsImpl } from '../world/shadows';
 import { rigPose, rigState, type RigKey, type RigPose } from '../world/rig';
 import type { Gfx, Pass, PassOptions, RenderTarget, Rgba } from './gfx';
 import type { View } from './view';
@@ -128,6 +136,16 @@ export interface World {
   readonly origin: Vector3;
   /** Instance sets of this world (world.instances). */
   readonly sets: readonly InstanceSet[];
+  /** Lights, environment and fog of every material made by `mat` (engine/world/lights.ts). */
+  readonly lights: Lights;
+  /** Material factory: pbr and custom materials lit by `lights` (engine/world/materials.ts). */
+  readonly mat: Materials;
+  /**
+   * Shadows of lights.directional[0] (engine/world/shadows.ts) for the main
+   * scene; replaces the previous ones, null turns them off. Casters set
+   * castShadow (meshes, InstanceSets).
+   */
+  shadows(options: ShadowOptions | null): Shadows | null;
   /**
    * Linear HDR colour of the last draw (resolved), with `depthTexture`. Transient
    * unless `persistent`: read it in the frame that drew it.
@@ -205,6 +223,11 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const sets: InstanceSet[] = [];
   const layers: WorldLayer[] = [];
   const shifted: Object3D[] = [];
+  const lights = createLights();
+  const shadowUniforms = createShadowUniforms();
+  const shared = { ...lights.uniforms, ...shadowUniforms };
+  const mat = createMaterials(shared);
+  let shadow: ShadowsImpl | null = null;
 
   const world: World = {} as World;
   /** Aspect and focus shift of `cam` for the current target. */
@@ -256,16 +279,20 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const canvas = gfx.renderer.domElement;
   const onRestored = () => {
     for (const set of sets) set.restore();
+    lights.restore();
+    shadow?.invalidate();
   };
   canvas.addEventListener('webglcontextrestored', onRestored);
 
   // Warm-up compiles the world's programs before its first frame (gfx.compile).
   const unregister = gfx.compiler(() => {
+    lights.update(gfx.renderer, origin); // builds the environment now rather than in the first frame
     for (const [sc, cam] of [[scene, camera] as const, ...layers.map((l) => [l.scene, l.camera] as const)]) {
       encoder?.prepare(sc);
       // three compiles every material under the scene, hidden objects included
       gfx.renderer.compile(sc, cam);
     }
+    shadow?.compile(scene);
   });
 
   Object.defineProperty(world, 'target', { get: getTarget, enumerable: true });
@@ -275,6 +302,8 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     focus: null,
     origin,
     sets,
+    lights,
+    mat,
     draw() {
       syncCamera();
       const target = getTarget();
@@ -287,13 +316,23 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
         c.far = l.far;
         fit(c);
       }
-      if (sets.length) {
-        gfx.profiler.push('world:cull');
-        for (const set of sets) set.prepare(cameraOf(set.root), target.height);
-        gfx.profiler.pop();
-      }
       shift(true);
       try {
+        // in render space from here on: lights, the shadow map, culling, the draws
+        lights.update(gfx.renderer, origin);
+        if (shadow) {
+          shadow.render(
+            scene,
+            camera,
+            sets.filter((set) => cameraOf(set.root) === camera),
+            lights.directional[0],
+          );
+        }
+        if (sets.length) {
+          gfx.profiler.push('world:cull');
+          for (const set of sets) set.prepare(cameraOf(set.root), target.height);
+          gfx.profiler.pop();
+        }
         const order = [...layers.map((l) => [l.scene, l.camera] as const), [scene, camera] as const];
         order.forEach(([sc, cam], i) => {
           const first = i === 0;
@@ -328,6 +367,11 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
         dispose();
       };
       return set;
+    },
+    shadows(so) {
+      shadow?.dispose();
+      shadow = so ? createShadows(gfx, shadowUniforms, new Set(Object.values(shared)), so) : null;
+      return shadow;
     },
     layer(lo) {
       const l: WorldLayer = {
@@ -407,6 +451,9 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     dispose() {
       unregister();
       canvas.removeEventListener('webglcontextrestored', onRestored);
+      shadow?.dispose();
+      shadow = null;
+      lights.dispose();
       for (const set of [...sets]) set.dispose();
       layers.length = 0;
       for (const p of [...passes]) p.dispose();
