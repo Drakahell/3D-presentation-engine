@@ -26,7 +26,9 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
 
 - `sandbox` — engine test bed: one scene or transition per feature.
 - `bench` — stress cases for measurements (not a talk): 10k / 100k instanced and 10k separate objects, 50k
-  animated particles and 1M points, a 2 km procedural field of 170k objects, PBR with 8 point lights and a shadow
+  animated particles and 1M points, a 2 km procedural field of 170k objects (no culling, no LOD), the same kind
+  of field on the world core (`world`: 100k objects of 3 meshes with LOD chains, chunk culling, camera rig,
+  generated in a worker), PBR with 8 point lights and a shadow
   map, 2 000 translucent panes, 200 world-space text blocks; every transition puts two of them on screen.
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
@@ -59,7 +61,9 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
   audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
-  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling)
+  world/             world core: InstanceSet (chunk grid, LOD), generators + worker, camera rig, tracks
+  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling),
+                     camera, msaa, instance + instance-fade (InstanceSet materials)
   ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
                      runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
   gfx/profiler.ts    frame profiler: GPU ms per labelled section, CPU ms, draw counters (debug.profile)
@@ -224,6 +228,54 @@ create({ gfx, view, post }) {
 - `SceneState.durs` holds each beat's duration (timelines that must finish inside their beat).
 - Varyings can be extrapolated slightly outside a triangle with MSAA: clamp before `pow`/`sqrt`, or a NaN
   turns into black blocks after bloom.
+
+### World core: many objects, camera paths, large spaces (`engine/world/`)
+
+```ts
+const rocks = world.instances({
+  lods: [{ geometry: rockHi }, { geometry: rockMid, below: 28 }, { geometry: rockLo, below: 9 }, { geometry: 'points', below: 2.2 }],
+  count: 70_000,
+  material: rockMat,            // RawShaderMaterial: #include "instance" (vertex), "instance-fade" (fragment)
+  data: 4,                      // custom floats per instance -> instanceData(it, 0)
+});
+async init() { rocks.fill(await generate('ring', { count: 70_000, radius: 600, width: 90, height: 25, seed: 1 })); }
+update(s) { world.rig(s, { pos: [0, 400, 1500], look: [0, 0, 0] }, [{ beat: 1, pos: [-380, 140, 900], look: [0, 0, 300] }], 3); }
+```
+
+- `world.instances(options, parent?)` → `InstanceSet`: tens of thousands of objects from a few meshes, no
+  `Object3D` each. Data (position, rotation, scale, group, `data` floats) lives in a float texture written in
+  place (`set.write(i, { pos, rot | quat, scale, data, group })`, bulk `set.fill(buffers, offset)`; only
+  changed rows are uploaded). Each LOD level is one instanced draw of a list of instance references.
+- Every `world.draw()` culls the set's chunks (cubes of `chunk` units, default 64, a sparse grid) against the
+  camera and picks levels by projected radius in pixels (`below` per level; `hide` drops tiny ones; `detail`
+  scales it). Around each threshold a fade band (`fade`, default 0.15) cross-fades two levels with a dither
+  keyed to pixel and instance id: no pop, and no state — a frame is a function of the camera, so seek and
+  reverse give the same picture. The CPU sorts each chunk by radius and copies the runs that surely sit in one
+  level; instances near a threshold are sent to every level they may be in and the vertex shader decides
+  (`instance()` culls the rest). RTX 5060, 1080p, 100 000 objects: 0.5–0.8 ms CPU per frame.
+- Material contract: vertex `Instance it = instance(); instanceApply(it, position)` (set space, then
+  `modelMatrix`), `instanceNormal`, `instanceData(it, k)`, `vRef = it.ref` (flat uint); fragment
+  `instanceFade(vRef)` first (also discards culled points). The `'points'` level gets a copy of the material
+  with `INSTANCE_POINTS` defined (same uniforms): set `gl_PointSize = instancePointSize(it, depth)`. Animate
+  many instances in the vertex shader (uniforms, `data`); writes are for placement (moving one rebuilds the
+  grid). `margin` grows chunk bounds for displacement done in the shader.
+- `groups: n` (≤ 16) + `set.groups[g]` (an `Object3D`, not in the scene): whole groups move, culled with their
+  transform — animate them with `track()`.
+- `generate(name, params)` runs a deterministic generator in a worker (imported on first use) and caches the
+  result per page: `scatter` (box/sphere/disc), `clusters`, `ring` (belts, spiral `arms`), `noise` (3D fbm
+  density), `poisson` (blue noise, `spacing`); shared look options `scale: [min, max, skew]`, `stretch`,
+  `spin`, `groups`. `generateNow` is the same on the main thread.
+- `world.rig(s, base, keys, drift)`: the camera on a centripetal Catmull-Rom curve through key poses (pos,
+  look, fov, roll); key i moves from key i-1 during its beat's `from..to`. No kink at a key (unlike `shots`);
+  keys must not overlap in time.
+- `track(s, target, base, keys)`: the `shots` model for any `Object3D` (pos, rot as Euler, scale) or a
+  `{ value }` uniform. Channels missing from `base` start from the target's pose at its first `track()` call.
+- `world.layer({ near, far })`: a scene drawn behind the main one with its own depth range (depth cleared in
+  between), following the camera — a planet 10⁶ units away behind a field 1 unit from the eye. Works with
+  `msaaEncode` (the layers' result is encoded again before the next one).
+- `world.origin` (`Vector3`, float64): drawing happens shifted by `-origin`, so positions in shaders stay
+  near 0 and keep float32 precision 10⁶ units out. The camera and objects stay in world units; uniforms in
+  world units that a shader compares with positions (an eye position for fog) must subtract `origin`.
 
 ## Post and quality
 

@@ -51,7 +51,31 @@ export type {
 } from './fx/handoff';
 export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Transient, Uniforms } from './gfx/gfx';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
-export { createWorld, loadTexture, type Pose, type Shot, type TextureOptions, type Vec3, type World, type WorldOptions } from './gfx/world';
+export {
+  createWorld,
+  loadTexture,
+  type Pose,
+  type Shot,
+  type TextureOptions,
+  type Vec3,
+  type World,
+  type WorldLayer,
+  type WorldOptions,
+} from './gfx/world';
+export type { InstanceBuffers, InstanceSet, InstanceSetOptions, InstanceStats, InstanceWrite, LodLevel, Quat } from './world/instances';
+export type { RigKey, RigPose } from './world/rig';
+export { track, type TrackKey, type TrackPose } from './world/tracks';
+export { generate, generateNow } from './world/generate';
+export type {
+  ClusterParams,
+  GeneratorName,
+  Generators,
+  InstanceLook,
+  NoiseParams,
+  PoissonParams,
+  RingParams,
+  ScatterParams,
+} from './world/generators';
 export { showFallback } from './ui/fallback';
 export type { UiOptions } from './ui/show';
 export type { Command, ShowState, TalkClock } from './ui/link';

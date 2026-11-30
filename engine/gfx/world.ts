@@ -18,6 +18,11 @@
 // materials (additive, alpha, custom) draw over it in linear light, depth-tested
 // against the opaque depth. `target` holds linear HDR either way.
 //
+// World core (engine/world): world.instances() for tens of thousands of objects
+// with chunk culling and LOD, world.rig() for camera paths, track() for objects,
+// world.layer() for depth ranges too wide for one camera, world.origin for
+// coordinates too large for float32 (camera-relative rendering).
+//
 // `target` is transient by default (gfx.ts: frame resources): it is valid from
 // `draw()` until the frame is presented, and the next frame starts from
 // another scene's pixels. A world whose scene reads the previous frame's
@@ -50,6 +55,8 @@ import {
 import type { SceneState } from '../core/beats';
 import { ease as easing, lerp, type Ease } from '../core/math';
 import msaaGlsl from '../shaderlib/msaa.glsl';
+import { createInstanceSet, type InstanceSet, type InstanceSetOptions } from '../world/instances';
+import { rigPose, rigState, type RigKey, type RigPose } from '../world/rig';
 import type { Gfx, Pass, PassOptions, RenderTarget, Rgba } from './gfx';
 import type { View } from './view';
 
@@ -97,9 +104,30 @@ export interface Shot extends Pose {
   ease?: Ease;
 }
 
+/** A depth range of its own (see World.layer). */
+export interface WorldLayer {
+  readonly scene: Scene;
+  /** Follows the world camera's pose, fov and focus; only near/far are its own. */
+  readonly camera: PerspectiveCamera;
+  near: number;
+  far: number;
+  dispose(): void;
+}
+
 export interface World {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
+  /**
+   * Render-space origin (world units, float64). Everything is drawn shifted by
+   * -origin, so shaders see positions near the camera with full float32
+   * precision even 10⁶ units from 0. Keep it near the camera (e.g. a rounded
+   * copy of its position) when coordinates are large; default (0, 0, 0).
+   * The camera, objects and `project` stay in world units; world.pass uniforms
+   * (uCamPos, uInvViewProj) and positions inside shaders are relative to it.
+   */
+  readonly origin: Vector3;
+  /** Instance sets of this world (world.instances). */
+  readonly sets: readonly InstanceSet[];
   /**
    * Linear HDR colour of the last draw (resolved), with `depthTexture`. Transient
    * unless `persistent`: read it in the frame that drew it.
@@ -111,8 +139,21 @@ export interface World {
    * The projection is shifted, not the camera turned. null = frame centre.
    */
   focus: readonly [number, number] | null;
-  /** Render the scene into `target` (clears first). */
+  /** Render into `target` (clears first): layers, then the main scene; culls instance sets for the camera. */
   draw(): void;
+  /**
+   * Many objects from a few meshes, culled by chunk and drawn with screen-size
+   * LOD (engine/world/instances.ts). Added to `parent` (default: the scene; a
+   * layer's scene puts it in that layer). Disposed with the world.
+   */
+  instances(options: InstanceSetOptions, parent?: Object3D): InstanceSet;
+  /**
+   * A scene drawn behind the main one with its own near/far (the depth buffer
+   * is cleared in between): a galaxy 10⁶ units away behind a cockpit 0.1 units
+   * from the eye. Layers draw in creation order; tDepth holds the main scene's
+   * depth only.
+   */
+  layer(options: { near: number; far: number }): WorldLayer;
   /**
    * Stage position (logical units) of a world point with the current camera,
    * for labels that follow 3D objects; z > 1 means behind the camera. Needs `view`.
@@ -129,10 +170,20 @@ export interface World {
    * viewer asked for reduced motion.
    */
   shots(s: SceneState, base: Pose, shots: readonly Shot[], drift?: number): void;
+  /**
+   * Pose the camera on a smooth curve through key poses (engine/world/rig.ts):
+   * no kink at a key, unlike shots. Same drift as shots.
+   */
+  rig(s: SceneState, base: RigPose, keys: readonly RigKey[], drift?: number): void;
   dispose(): void;
 }
 
 const v = new Vector3();
+
+function clearDepth(gfx: Gfx, target: RenderTarget): void {
+  gfx.renderer.setRenderTarget(target);
+  gfx.renderer.clear(false, true, false);
+}
 
 export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const scene = new Scene();
@@ -149,30 +200,72 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const invViewProj = new Matrix4();
   const look = new Vector3();
   const pose = { pos: new Vector3(), look: new Vector3(), fov: camera.fov, roll: 0 };
+  const rigOut = rigState();
+  const origin = new Vector3();
+  const sets: InstanceSet[] = [];
+  const layers: WorldLayer[] = [];
+  const shifted: Object3D[] = [];
 
   const world: World = {} as World;
-  const syncCamera = () => {
+  /** Aspect and focus shift of `cam` for the current target. */
+  const fit = (cam: PerspectiveCamera) => {
     const target = getTarget();
-    camera.aspect = target.width / Math.max(1, target.height);
-    camera.updateProjectionMatrix();
+    cam.aspect = target.width / Math.max(1, target.height);
+    cam.updateProjectionMatrix();
     const f = world.focus;
     if (f && o.view) {
       const vw = o.view;
       const nx = ((f[0] - vw.x0) / vw.w) * 2 - 1;
       const ny = (1 - (f[1] - vw.y0) / vw.h) * 2 - 1;
-      camera.projectionMatrix.elements[8] = -nx;
-      camera.projectionMatrix.elements[9] = -ny;
-      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      cam.projectionMatrix.elements[8] = -nx;
+      cam.projectionMatrix.elements[9] = -ny;
+      cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     }
-    camera.updateMatrixWorld();
+    cam.updateMatrixWorld();
+  };
+  const syncCamera = () => {
+    fit(camera);
     invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
   };
+  /** The camera that draws `obj`: the main one, or its layer's. */
+  const cameraOf = (obj: Object3D): PerspectiveCamera => {
+    let top = obj;
+    while (top.parent) top = top.parent;
+    return layers.find((l) => l.scene === top)?.camera ?? camera;
+  };
+  /** Move scenes and cameras by -origin for the draw, and back. */
+  const shift = (on: boolean) => {
+    if (on) {
+      if (origin.lengthSq() === 0) return;
+      for (const obj of [scene, camera, ...layers.flatMap((l) => [l.scene, l.camera])]) {
+        obj.position.sub(origin);
+        obj.updateMatrixWorld();
+        shifted.push(obj);
+      }
+    } else {
+      for (const obj of shifted) {
+        obj.position.add(origin);
+        obj.updateMatrixWorld();
+      }
+      shifted.length = 0;
+    }
+  };
+
+  // Context restored: three re-creates textures from their next use; instance
+  // data must then go up whole, not as the rows changed since.
+  const canvas = gfx.renderer.domElement;
+  const onRestored = () => {
+    for (const set of sets) set.restore();
+  };
+  canvas.addEventListener('webglcontextrestored', onRestored);
 
   // Warm-up compiles the world's programs before its first frame (gfx.compile).
   const unregister = gfx.compiler(() => {
-    encoder?.prepare(scene);
-    // three compiles every material under the scene, hidden objects included
-    gfx.renderer.compile(scene, camera);
+    for (const [sc, cam] of [[scene, camera] as const, ...layers.map((l) => [l.scene, l.camera] as const)]) {
+      encoder?.prepare(sc);
+      // three compiles every material under the scene, hidden objects included
+      gfx.renderer.compile(sc, cam);
+    }
   });
 
   Object.defineProperty(world, 'target', { get: getTarget, enumerable: true });
@@ -180,19 +273,75 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     scene,
     camera,
     focus: null,
+    origin,
+    sets,
     draw() {
       syncCamera();
       const target = getTarget();
-      if (encoder) encoder.draw(gfx, scene, camera, target, clearEnc);
-      else gfx.draw(scene, camera, target, { color: clear, label: 'world' });
-      for (const p of passes) {
-        const u = p.uniforms;
-        u.tScene!.value = target.texture;
-        u.tDepth!.value = target.depthTexture;
-        (u.uCamPos!.value as Vector3).copy(camera.position);
-        u.uNear!.value = camera.near;
-        u.uFar!.value = camera.far;
+      for (const l of layers) {
+        const c = l.camera;
+        c.position.copy(camera.position);
+        c.quaternion.copy(camera.quaternion);
+        c.fov = camera.fov;
+        c.near = l.near;
+        c.far = l.far;
+        fit(c);
       }
+      if (sets.length) {
+        gfx.profiler.push('world:cull');
+        for (const set of sets) set.prepare(cameraOf(set.root), target.height);
+        gfx.profiler.pop();
+      }
+      shift(true);
+      try {
+        const order = [...layers.map((l) => [l.scene, l.camera] as const), [scene, camera] as const];
+        order.forEach(([sc, cam], i) => {
+          const first = i === 0;
+          if (encoder) encoder.draw(gfx, sc, cam, target, first ? clearEnc : null);
+          else {
+            if (!first) clearDepth(gfx, target);
+            gfx.draw(sc, cam, target, first ? { color: clear, label: 'world' } : { clear: false, label: 'world' });
+          }
+        });
+        // passes reconstruct render-space positions
+        if (shifted.length) invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+        for (const p of passes) {
+          const u = p.uniforms;
+          u.tScene!.value = target.texture;
+          u.tDepth!.value = target.depthTexture;
+          (u.uCamPos!.value as Vector3).copy(camera.position);
+          u.uNear!.value = camera.near;
+          u.uFar!.value = camera.far;
+        }
+      } finally {
+        shift(false);
+      }
+    },
+    instances(opts, parent = scene) {
+      const set = createInstanceSet(opts, gfx.renderer.capabilities.maxTextureSize);
+      parent.add(set.root);
+      sets.push(set);
+      const dispose = set.dispose.bind(set);
+      set.dispose = () => {
+        const i = sets.indexOf(set);
+        if (i >= 0) sets.splice(i, 1);
+        dispose();
+      };
+      return set;
+    },
+    layer(lo) {
+      const l: WorldLayer = {
+        scene: new Scene(),
+        camera: new PerspectiveCamera(camera.fov, camera.aspect, lo.near, lo.far),
+        near: lo.near,
+        far: lo.far,
+        dispose() {
+          const i = layers.indexOf(l);
+          if (i >= 0) layers.splice(i, 1);
+        },
+      };
+      layers.push(l);
+      return l;
     },
     pass(fragment, uniforms = {}, options) {
       const p = gfx.pass(
@@ -242,8 +391,24 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       camera.lookAt(look);
       camera.fov = pose.fov;
     },
+    rig(s, base, keys, drift = 0) {
+      rigPose(s, base, keys, camera.fov, rigOut);
+      camera.position.copy(rigOut.pos);
+      if (drift > 0 && !s.reduced) {
+        const t = s.t;
+        camera.position.x += drift * Math.sin(t * 0.21);
+        camera.position.y += drift * 0.6 * Math.sin(t * 0.17 + 1.3);
+        camera.position.z += drift * 0.4 * Math.sin(t * 0.13 + 2.1);
+      }
+      camera.up.set(Math.sin(rigOut.roll), Math.cos(rigOut.roll), 0);
+      camera.lookAt(rigOut.look);
+      camera.fov = rigOut.fov;
+    },
     dispose() {
       unregister();
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+      for (const set of [...sets]) set.dispose();
+      layers.length = 0;
       for (const p of [...passes]) p.dispose();
       encoder?.dispose();
       if (own) gfx.free(own);
@@ -255,7 +420,11 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
 // ---------- msaaEncode ----------
 
 interface Encoder {
-  draw(gfx: Gfx, scene: Scene, camera: PerspectiveCamera, target: RenderTarget, clear: Rgba): void;
+  /**
+   * Draw `scene` into `target`, clearing to `clear` (encoded); null draws over
+   * what is there (a further layer): its colour is encoded again and the depth cleared.
+   */
+  draw(gfx: Gfx, scene: Scene, camera: PerspectiveCamera, target: RenderTarget, clear: Rgba | null): void;
   /** Patch every opaque material under `scene` (hidden ones too), for compiling ahead. */
   prepare(scene: Scene): void;
   dispose(): void;
@@ -274,8 +443,12 @@ const OUTPUT = /(?:layout\s*\([^)]*\)\s*)?\bout\s+(?:(?:highp|mediump|lowp)\s+)?
 const patched = new WeakSet<Material>();
 const warned = new WeakSet<Material>();
 
+/** Comments out of the way of the patterns below (a usage example in a comment may contain `void main()`). */
+const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, '');
+
 /** Rename the shader's main and wrap it: run it, then encode what it wrote. */
-function encodeFragment(src: string, m: Material): string {
+function encodeFragment(source: string, m: Material): string {
+  const src = stripComments(source);
   if (!MAIN.test(src)) {
     if (!warned.has(m)) {
       warned.add(m);
@@ -317,6 +490,8 @@ void main() {
   o = vec4(msaaDecode(c.rgb), c.a);
 }`;
 
+const ENCODE_FRAG = DECODE_FRAG.replace('msaaDecode(c.rgb)', 'msaaEncode(c.rgb)');
+
 function createEncoder(renderer: WebGLRenderer): Encoder | null {
   // With render-to-texture MSAA the resolved texture is the attachment itself:
   // decoding it in place would be a feedback loop. Fall back to a plain resolve.
@@ -345,6 +520,16 @@ function createEncoder(renderer: WebGLRenderer): Encoder | null {
   decode.frustumCulled = false;
   decode.renderOrder = -1e9;
   decode.matrixAutoUpdate = false;
+  // Layers after the first: the linear result of the layers before is encoded
+  // again (each sample gets the resolved value) before the next opaque part.
+  const encMat = mat.clone();
+  encMat.fragmentShader = ENCODE_FRAG;
+  encMat.transparent = false;
+  const encode = new Mesh(geo, encMat);
+  encode.frustumCulled = false;
+  encode.matrixAutoUpdate = false;
+  const encScene = new Scene();
+  encScene.add(encode);
 
   const opaque = new Set<Material>();
   const blended = new Set<Material>();
@@ -375,10 +560,15 @@ function createEncoder(renderer: WebGLRenderer): Encoder | null {
       for (const m of opaque) patchEncode(m);
       // 1. opaque, encoded; three resolves its colour into target.texture (depth is
       //    resolved once, after part 2: nothing reads it in between)
+      if (!clear) {
+        encMat.uniforms.tSrc!.value = target.texture;
+        gfx.draw(encScene, camera, target, { clear: false, label: 'world:encode' });
+        clearDepth(gfx, target);
+      }
       hide(blended, true);
       target.resolveDepthBuffer = false;
       try {
-        gfx.draw(scene, camera, target, { color: clear, label: 'world' });
+        gfx.draw(scene, camera, target, clear ? { color: clear, label: 'world' } : { clear: false, label: 'world' });
       } finally {
         hide(blended, false);
         target.resolveDepthBuffer = true;
@@ -396,6 +586,7 @@ function createEncoder(renderer: WebGLRenderer): Encoder | null {
     },
     dispose() {
       mat.dispose();
+      encMat.dispose();
       geo.dispose();
     },
   };
