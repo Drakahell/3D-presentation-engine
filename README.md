@@ -19,6 +19,24 @@ npm run test:show -- sandbox             # dress rehearsal: presenter window, ov
 
 The deck name is a folder in `decks/`; `sandbox` is the default.
 
+## Decks
+
+- `sandbox` — engine test bed: one scene or transition per feature.
+- `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
+  the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
+  `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
+  panorama + parallax stars), scale (a 200k-point spiral galaxy with multiplied dust lanes, flown out of into a
+  field of 48 galaxies), protostar (150k-grain Keplerian disk, jets), fusion (instanced nucleons), Sun (textured
+  photosphere, prominence tubes, corona), balance (cut-away star, gravity and pressure streaks), mass, red giant
+  (textured planets on orbits), planetary nebula (240k grains in shells), supernova (cut-away onion shells,
+  debris), remnants (pulsar with beams and dipole loops, then a black hole pass that traces photons and lenses
+  the panorama), elements (instanced periodic-table cells), finale (Earth with clouds, city lights,
+  atmosphere). Shared pieces in `decks/stardust/lib`: `bodies.ts` (stars, planets, sky, orbits, prominences,
+  star points), `galaxy.ts` (point galaxies and galaxy fields), `corona.frag.glsl` (depth-aware glow), `space.glsl` +
+  `stage.ts` (2D shader scenes in stage coordinates), `ui.ts` (headers, body text, facts, per-beat timeline).
+  Textures: `decks/stardust/assets` (sources and licences in `CREDITS.md`).
+  `npm run dev -- stardust`, `npm run build -- stardust --stills`, tests with `stardust` as the deck name.
+
 ## Layout
 
 ```
@@ -146,6 +164,38 @@ export const ripple: TransitionDef = {
   `polyClip`, `polyArea`, `polyCentroid`.
 - Sandbox references: `lens` (point + palette, mips), `silhouette` (mask + blur), `splinter`
   (polyClip shards in 3D, point, `reverse: 'own'`), `veil`.
+
+## 3D worlds
+
+```ts
+create({ gfx, view, post }) {
+  const world = createWorld(gfx, { fov: 30, view });     // three.js scene + camera, HDR MSAA target, depth texture
+  world.focus = [1320, 540];                              // the look target appears here (stage units), any aspect
+  const glow = world.pass(frag, { uStar: new Vector3() }); // full-screen pass that knows the camera
+  const chain = post.chain('deep');
+  return {
+    async init() { const tex = await loadTexture(gfx, url, { srgb: true }); world.scene.add(mesh(tex)); },
+    update(s) { world.shots(s, { pos: [0, 1, 8] }, [{ beat: 1, pos: [2, 0.5, 5] }], 0.04); },
+    render(out) { world.draw(); glow.render(chain.input); chain.render(out); },
+  };
+}
+```
+
+- `createWorld(gfx, { fov, near, far, samples, background, scale, view })`: linear HDR (half float, 4× MSAA
+  by default) with `target.depthTexture`; three's colour management stays off, so light and emissive
+  values are linear for the post chain. `world.draw()` renders; copy `world.target` into `chain.input`
+  or composite it with a world pass.
+- `world.shots(s, base, shots, drift)`: the camera starts at `base` and blends towards each shot during
+  its beat (`from`/`to` seconds, `ease`); `drift` adds a slow handheld sway unless `s.reduced`.
+- `world.focus`: shifts the projection so the look target lands on a stage point (text columns stay free
+  on 16:9, 4:3 and 21:9). `world.project(v)` gives the stage position of a world point (labels).
+- `world.pass(frag, uniforms, options)`: gets `tScene`, `tDepth`, `uInvViewProj`, `uCamPos`, `uNear`,
+  `uFar`; `#include "camera"` for `viewRay(uv)`, `worldAt(uv, depth)`, `sceneDist(uv)`, `sphereHits`.
+- `loadTexture(gfx, url, { srgb, repeatX, mips, anisotropy })` (await in `init()`; after a context
+  restore set `needsUpdate`). `TargetOptions.depthTexture` gives any target a sampleable depth.
+- `SceneState.durs` holds each beat's duration (timelines that must finish inside their beat).
+- Varyings can be extrapolated slightly outside a triangle with MSAA: clamp before `pow`/`sqrt`, or a NaN
+  turns into black blocks after bloom.
 
 ## Post and quality
 

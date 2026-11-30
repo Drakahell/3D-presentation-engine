@@ -28,3 +28,9 @@ float fbm(vec3 p) {
   for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= .5; }
   return s / .96875;
 }
+
+// fbm along an angle without a seam at ±PI: samples a circle of radius k in 3D noise
+// (k ~ features per radian, like fbm(vec2(a * k, y)) but periodic in a).
+float fbmRing(float a, float k, float y) {
+  return fbm(vec3(cos(a) * k, sin(a) * k, y));
+}

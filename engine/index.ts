@@ -38,6 +38,7 @@ export type {
 } from './fx/handoff';
 export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Uniforms } from './gfx/gfx';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
+export { createWorld, loadTexture, type Pose, type Shot, type TextureOptions, type Vec3, type World, type WorldOptions } from './gfx/world';
 export { showFallback } from './ui/fallback';
 export type { UiOptions } from './ui/show';
 export type { Command, ShowState, TalkClock } from './ui/link';

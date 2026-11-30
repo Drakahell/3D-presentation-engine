@@ -8,6 +8,12 @@
       "port": 5173
     },
     {
+      "name": "dev-stardust",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "stardust"],
+      "port": 5173
+    },
+    {
       "name": "dist",
       "runtimeExecutable": "node",
       "runtimeArgs": ["tools/serve-dist.mjs", "4173"],

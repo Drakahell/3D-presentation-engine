@@ -15,6 +15,7 @@ import {
   BufferGeometry,
   Color,
   ColorManagement,
+  DepthTexture,
   FloatType,
   GLSL3,
   HalfFloatType,
@@ -74,6 +75,8 @@ export interface TargetOptions {
   /** Texel type, default 'u8'. */
   type?: 'u8' | 'half' | 'float';
   depth?: boolean;
+  /** Keep depth in a sampleable texture (`target.depthTexture`, float depth 0..1); implies depth. */
+  depthTexture?: boolean;
   /** MSAA samples (0 = off). */
   samples?: number;
   filter?: 'linear' | 'nearest';
@@ -216,7 +219,12 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       minFilter: o.mips ? LinearMipmapLinearFilter : filter,
       generateMipmaps: !!o.mips,
     });
-    targets.set(t, { bpp: BYTES[o.type ?? 'u8'], depth: !!o.depth, samples: o.samples ?? 0, mips: !!o.mips, scale, fixed, owner, parked: false });
+    if (o.depthTexture) {
+      t.depthBuffer = true;
+      t.depthTexture = new DepthTexture(t.width, t.height, FloatType);
+      t.depthTexture.minFilter = t.depthTexture.magFilter = NearestFilter;
+    }
+    targets.set(t, { bpp: BYTES[o.type ?? 'u8'], depth: !!o.depth || !!o.depthTexture, samples: o.samples ?? 0, mips: !!o.mips, scale, fixed, owner, parked: false });
     return t;
   }
 

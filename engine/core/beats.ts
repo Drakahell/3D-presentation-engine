@@ -46,6 +46,8 @@ export interface SceneState {
   n: number;
   /** Progress per beat, 0..1. */
   p: number[];
+  /** Duration of each beat in seconds (BeatDef.dur). */
+  readonly durs: readonly number[];
   /** Seconds since each beat became current (0 for future beats). */
   since: number[];
   /** Transition progress into this scene (1 when fully on screen). */
@@ -91,6 +93,7 @@ export function createState(beats: BeatDef[], pointer: PointerState): SceneState
     beat: 0,
     n,
     p: new Array<number>(n).fill(0),
+    durs: beats.map((b) => b.dur),
     since: new Array<number>(n).fill(0),
     enter: 1,
     exit: 0,

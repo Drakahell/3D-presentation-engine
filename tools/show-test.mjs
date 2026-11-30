@@ -186,10 +186,12 @@ try {
   await step('show reloaded mid-talk: presenter presses while it loads are ignored, then it reconnects', async () => {
     const before = await info();
     const reload = page.reload();
-    // press away while the show loads (it reconnects to the presenter before warm-up)
+    // press away while the show loads (it reconnects to the presenter before warm-up).
+    // Short click timeouts: a click that waits for its button could otherwise land after
+    // the show started (a slow warm-up) and count as a real press.
     for (let k = 0; k < 40; k++) {
-      await pop.click('.pr .nav button:last-child').catch(() => {});
-      await pop.click('.pr .strip button:nth-child(2)').catch(() => {});
+      await pop.click('.pr .nav button:last-child', { timeout: 150 }).catch(() => {});
+      await pop.click('.pr .strip button:nth-child(2)', { timeout: 150 }).catch(() => {});
       await pop.waitForTimeout(100);
       if (await page.evaluate(() => !!window.__deck).catch(() => false)) break;
     }
