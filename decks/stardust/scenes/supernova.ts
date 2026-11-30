@@ -56,7 +56,7 @@ export const supernova: SceneDef = {
     'Падающие слои отскакивают от сверхплотного ядра — взрыв сверхновой. На несколько недель одна звезда светит ярче всей своей галактики и разбрасывает по космосу новые элементы.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 32, view });
+    const world = createWorld(gfx, { fov: 32, view, msaaEncode: true });
     world.focus = [1330, 540];
     const chain = post.chain('hot', { bloom: { threshold: 1 } });
     const flash = world.pass(coronaFrag, { uStar: new Vector3(), uR: 0.05, uColor: lin('#cfe0ff', 1), uAmount: 0, uReach: 6, uStreak: 0.5, uBase: 1 });

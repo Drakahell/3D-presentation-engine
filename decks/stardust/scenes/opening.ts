@@ -21,7 +21,7 @@ export const opening: SceneDef = {
     'И вопрос, к которому мы вернёмся в самом конце: откуда в нашей крови железо?',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 50, view });
+    const world = createWorld(gfx, { fov: 50, view, msaaEncode: true });
     const chain = post.chain('deep', { bloom: { strength: 0.4, threshold: 0.6 } });
     const ts = typesetter(text);
     const title = text.block('Звёздная пыль', {

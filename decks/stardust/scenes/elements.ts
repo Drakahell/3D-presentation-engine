@@ -47,7 +47,7 @@ export const elements: SceneDef = {
     'А золото, платина, уран — в основном из столкновений нейтронных звёзд. Такое слияние впервые увидели в 2017 году — по гравитационным волнам. Серые клетки — элементы, полученные людьми. Упрощённо: у многих элементов несколько источников.',
   ],
   create({ gfx, fx, view, text, post }) {
-    const world = createWorld(gfx, { fov: 20, view, far: 1000 });
+    const world = createWorld(gfx, { fov: 20, view, far: 1000, msaaEncode: true });
     world.focus = [1290, 560];
     const chain = post.chain('chart', { bloom: { strength: 0.32, threshold: 0.8 } });
 

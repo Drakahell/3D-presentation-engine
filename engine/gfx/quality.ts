@@ -1,5 +1,10 @@
 // Quality: dynamic resolution with hysteresis.
 //
+// The tier belongs to what is on screen: each scene gets the best tier its own
+// cost fits (`enter`), a transition the tier the two scenes fit together
+// (`expect`), so one heavy scene no longer lowers the whole deck. A scene may
+// also set a floor (SceneDef.quality.tier): the best tier it is ever shown at.
+//
 // Tiers go from full resolution down to the lowest scale; past it the tiers
 // lower `s.quality` instead (scenes cut raymarch steps, particles, taps).
 //
@@ -46,6 +51,8 @@ export interface QualityInfo {
   gpuMs: number | null;
   /** Detected frame-rate cap in ms (0 = none). */
   capMs: number;
+  /** Best tier allowed for what is on screen (a scene's floor; 0 = none). */
+  floor: number;
 }
 
 export const DEFAULT_TIERS: QualityTier[] = [
@@ -87,6 +94,8 @@ export class Quality {
   gpuMs: number | null = null;
   /** Detected frame-rate cap, ms (0 = none). */
   capMs = 0;
+  /** Best tier allowed for what is on screen; runtime steps up stop here. */
+  floor = 0;
 
   private winT = 0;
   private winLate = 0;
@@ -125,27 +134,47 @@ export class Quality {
 
   info(): QualityInfo {
     const c = this.current;
-    return { tier: this.tier, scale: c.scale, detail: c.detail, frameMs: this.frameMs, gpuMs: this.gpuMs, capMs: this.capMs };
+    return { tier: this.tier, scale: c.scale, detail: c.detail, frameMs: this.frameMs, gpuMs: this.gpuMs, capMs: this.capMs, floor: this.floor };
   }
 
-  /** Pick the start tier from a frame time (ms) measured at render scale `at` on tier 0's detail. */
-  pickInitial(ms: number, at: number): void {
-    const t = this.tier;
-    this.tier = 0;
-    this.tier = this.fit(ms, at, GPU_FIT * 0.85);
-    if (this.tier !== t) this.resetWindow();
+  /**
+   * Tier for a load that costs `fullMs` at scale 1, full detail: the best one
+   * that fits the budget, never better than `floor`. `fullMs` 0 = unknown: null.
+   */
+  plan(fullMs: number, floor = 0): number | null {
+    if (fullMs <= 0) return null;
+    let t = 0;
+    while (t < this.tiers.length - 1 && cost(fullMs, this.tiers[t]!) > this.budget * GPU_FIT) t++;
+    return Math.max(t, this.clamp(floor));
+  }
+
+  /**
+   * One scene is on screen alone now (start, end of a transition, a jump): go to
+   * its tier straight away, up or down. `fullMs` is its cost at scale 1, full
+   * detail (0 = unknown: only the floor is applied). `atLeast`: a tier the scene
+   * was seen to need when on screen before (frames, no GPU timer): start no
+   * better than it; unlike the floor, runtime steps up from it. Returns true
+   * when the tier changed.
+   */
+  enter(fullMs: number, floor = 0, atLeast = 0): boolean {
+    this.floor = this.clamp(floor);
+    if (this.pinned) return false;
+    const t = Math.max(this.plan(fullMs, this.floor) ?? Math.max(this.tier, this.floor), this.clamp(atLeast));
+    this.probe = null;
+    this.verify = null;
+    return this.set(t);
   }
 
   /**
    * Upcoming load known in advance (a transition renders two scenes): `fullMs` is
-   * the expected GPU time at scale 1, full detail. Steps down now if the current
-   * tier would not fit, instead of waiting for late frames. Never steps up.
+   * the expected GPU time at scale 1, full detail; `floor` the stricter floor of
+   * the two. Steps down now if the current tier would not fit, instead of
+   * waiting for late frames. Never steps up.
    */
-  expect(fullMs: number): boolean {
-    if (this.pinned || fullMs <= 0) return false;
-    if (cost(fullMs, this.current) <= this.budget * GPU_FIT) return false;
-    let t = this.tier;
-    while (t < this.tiers.length - 1 && cost(fullMs, this.tiers[t]!) > this.budget * GPU_FIT) t++;
+  expect(fullMs: number, floor = this.floor): boolean {
+    this.floor = this.clamp(floor);
+    if (this.pinned) return false;
+    const t = Math.max(this.tier, this.plan(fullMs, this.floor) ?? this.floor);
     return this.set(t);
   }
 
@@ -241,7 +270,7 @@ export class Quality {
       return false;
     }
     this.calm += window;
-    if (transitioning || this.tier === 0) return false;
+    if (transitioning || this.tier <= this.floor) return false;
     const up = this.tier - 1;
     if (this.calm < this.wait[up]!) return false;
     if (gpu !== null) {
@@ -253,8 +282,12 @@ export class Quality {
     return this.set(up);
   }
 
+  private clamp(tier: number): number {
+    return Math.max(0, Math.min(this.tiers.length - 1, Math.round(tier)));
+  }
+
   private set(tier: number): boolean {
-    tier = Math.max(0, Math.min(this.tiers.length - 1, tier));
+    tier = this.clamp(tier);
     if (tier === this.tier) return false;
     this.tier = tier;
     this.calm = 0;

@@ -28,7 +28,7 @@ export const sun: SceneDef = {
     'Энергия из ядра пробирается наружу медленно — десятки тысяч лет. А с поверхности до нас свет долетает за восемь минут двадцать секунд.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 28, view });
+    const world = createWorld(gfx, { fov: 28, view, msaaEncode: true });
     world.focus = [1330, 540];
     const chain = post.chain('hot', { bloom: { strength: 0.5, threshold: 1.2 } });
     const corona = world.pass(coronaFrag, { uStar: new Vector3(), uR: 1, uColor: lin('#ffb46a', 0.9), uAmount: 0, uReach: 1.2, uStreak: 1, uBase: 1 });

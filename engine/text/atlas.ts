@@ -2,8 +2,12 @@
 //
 // Glyphs are drawn with Canvas2D and stored either as a signed distance field
 // (rasterised at EM texels per em, crisp at any scale) or, for small text, as
-// plain coverage rasterised at the exact pixel size it is shown at. Both kinds
-// live side by side in the same texture, so one block = one draw call.
+// plain coverage rasterised at the exact pixel size it is shown at. A
+// one-channel field rounds corners by about one of its texels, which shows once
+// a glyph is magnified (a 120-unit title in 4K is 240 px per em, 3.75 x EM):
+// large glyphs get a finer field (EM_HD texels per em, same spread in em) so
+// serifs and corners stay sharp. All kinds live side by side in the same
+// texture, so one block = one draw call.
 //
 // When the atlas is full it grows (up to `maxSize`); when it cannot grow it is
 // wiped and `generation` changes, which makes every block re-resolve its glyphs.
@@ -17,6 +21,9 @@ export const EM = 64;
 export const SPREAD = 16;
 /** Spread in em units. */
 export const SPREAD_EM = SPREAD / EM;
+/** Texels per em of fine distance glyphs (large text), and their spread: the same in em. */
+export const EM_HD = 192;
+export const SPREAD_HD = SPREAD_EM * EM_HD;
 
 const RASTER_PAD = 1;
 const GAP = 1;
@@ -36,6 +43,8 @@ export interface GlyphEntry {
   y1: number;
   /** Coverage texels (true) or distance texels (false). */
   raster: boolean;
+  /** Distance texels at EM_HD per em (false: EM). */
+  hd: boolean;
   /** No ink (space, control character): nothing to draw. */
   empty: boolean;
 }
@@ -56,7 +65,7 @@ interface Shelf {
 
 type Ctx2D = CanvasRenderingContext2D;
 
-const EMPTY: GlyphEntry = { tx: 0, ty: 0, tw: 0, th: 0, x0: 0, y0: 0, x1: 0, y1: 0, raster: false, empty: true };
+const EMPTY: GlyphEntry = { tx: 0, ty: 0, tw: 0, th: 0, x0: 0, y0: 0, x1: 0, y1: 0, raster: false, hd: false, empty: true };
 
 function canvas2d(w: number, h: number): Ctx2D {
   const c = document.createElement('canvas');
@@ -141,13 +150,17 @@ export class GlyphAtlas {
     return k;
   }
 
-  /** Glyph entry; `px` > 0 asks for coverage rasterised at that pixel size per em. */
-  glyph(font: Font, ch: string, px = 0): GlyphEntry {
-    const key = `${font.id}\u0000${ch}\u0000${px}`;
+  /**
+   * Glyph entry; `px` > 0 asks for coverage rasterised at that pixel size per em,
+   * else a distance field (`hd`: the fine one, for large text).
+   */
+  glyph(font: Font, ch: string, px = 0, hd = false): GlyphEntry {
+    if (px > 0) hd = false;
+    const key = `${font.id}\u0000${ch}\u0000${hd ? 'hd' : px}`;
     let g = this.glyphs.get(key);
     if (!g) {
       this.checkLoaded(font);
-      g = this.rasterise(font, ch, px) ?? EMPTY;
+      g = this.rasterise(font, ch, px, hd) ?? EMPTY;
       // A wipe inside rasterise() invalidated the map; the new entry is still valid.
       this.glyphs.set(key, g);
     }
@@ -200,10 +213,11 @@ export class GlyphAtlas {
     });
   }
 
-  private rasterise(font: Font, ch: string, px: number): GlyphEntry | null {
+  private rasterise(font: Font, ch: string, px: number, hd: boolean): GlyphEntry | null {
     const raster = px > 0;
-    const size = raster ? px : EM;
-    const pad = raster ? RASTER_PAD : SPREAD;
+    const size = raster ? px : hd ? EM_HD : EM;
+    const spread = hd ? SPREAD_HD : SPREAD;
+    const pad = raster ? RASTER_PAD : spread;
     const css = font.css(size);
     let ctx = this.draw;
     if (this.drawFont !== css) {
@@ -248,7 +262,7 @@ export class GlyphAtlas {
         for (let x = 0; x < w; x++) this.data[row + x] = pixels[(y * w + x) * 4 + 3]!;
       }
     } else {
-      this.sdf.build(pixels, w, h, SPREAD, this.data, ty * this.w + tx, this.w);
+      this.sdf.build(pixels, w, h, spread, this.data, ty * this.w + tx, this.w);
     }
     this.dirty = true;
     return {
@@ -261,6 +275,7 @@ export class GlyphAtlas {
       x1: (w - ox) / size,
       y1: (h - oy) / size,
       raster,
+      hd: !raster && hd,
       empty: false,
     };
   }

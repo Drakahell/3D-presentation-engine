@@ -76,6 +76,13 @@ export interface SceneDef {
   notes?: string[];
   /** Beds (looping sounds) mixed in while the scene is on screen, crossfaded by transitions. */
   audio?: { bed?: BedRef | readonly BedRef[] };
+  /**
+   * Quality hints. The deck picks each scene's tier from its own measured cost;
+   * `tier` is the best tier the scene is ever shown at (a floor, e.g. 2 for a
+   * raymarch that does not need full resolution); `cost` is its GPU ms at full
+   * resolution and detail, used until it is measured (warm: 'near' or false).
+   */
+  quality?: { tier?: number; cost?: number };
   create(ctx: SceneContext): SceneInstance;
 }
 

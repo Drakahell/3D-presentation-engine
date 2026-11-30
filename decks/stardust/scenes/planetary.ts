@@ -30,7 +30,7 @@ export const planetary: SceneDef = {
     'Плотность чудовищная: чайная ложка вещества белого карлика весила бы несколько тонн. А газ туманности уносит в космос углерод и азот, выплавленные звездой.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 30, view });
+    const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1320, 540];
     const chain = post.chain('deep', { bloom: { strength: 0.42, threshold: 0.7 } });
     const glow = world.pass(coronaFrag, { uStar: new Vector3(), uR: DWARF, uColor: lin('#cfdcff', 1), uAmount: 0, uReach: 3, uStreak: 0.2, uBase: 1 });

@@ -3,7 +3,7 @@
 precision highp float;
 
 in vec2 position;  // quad corner 0..1
-in vec3 aOrigin;   // pen x, y (baseline), 1 = coverage glyph
+in vec3 aOrigin;   // pen x, y (baseline), kind: 0 distance, 1 coverage, 2 fine distance
 in vec4 aBox;      // quad relative to the origin: x0, y0, x1, y1
 in vec4 aUv;       // texel rect in the atlas: x, y, w, h
 in vec4 aMeta;     // glyph, word, line, glyph / (n - 1)
@@ -24,7 +24,7 @@ out vec2 vLocal;
 out vec4 vMeta;
 out vec3 vTint;
 out vec4 vColor;
-out vec4 vLook; // alpha, blur, dilate, coverage flag
+out vec4 vLook; // alpha, blur, dilate, glyph kind
 
 vec4 toClip(vec2 local, float z) {
   return projectionMatrix * modelViewMatrix * vec4(local.x, local.y * uFlip, z, 1.);
@@ -40,7 +40,7 @@ void main() {
   vec2 origin = aOrigin.xy + aMove.xy + uOffset;
   vec4 clip = toClip(origin + c + p, aMove.z);
 
-  if (uSnap > 0. && aOrigin.z > .5) {
+  if (uSnap > 0. && abs(aOrigin.z - 1.) < .5) {
     vec4 o = toClip(origin, aMove.z);
     vec2 px = (o.xy / o.w * .5 + .5) * uViewport;
     clip.xy += (floor(px + .5) - px) / uViewport * 2. * clip.w;

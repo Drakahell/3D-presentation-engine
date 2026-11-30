@@ -165,9 +165,12 @@ export interface DebugState {
   /**
    * Every scene: id, title, seconds of each beat (delay + dur), the transition
    * that brings it on (`enter`) and the one played when going back out of it to
-   * the previous scene (`back`: differs when the enter transition names a reverse ref).
+   * the previous scene (`back`: differs when the enter transition names a reverse ref),
+   * its measured GPU cost at full resolution and detail (ms, null = not measured
+   * yet: a `SceneDef.quality.cost` hint stands in) and the quality tier it gets on
+   * its own (null = unknown cost: it keeps the tier it finds).
    */
-  scenes: { id: string; title: string; beats: number[]; enter: string; back: string }[];
+  scenes: { id: string; title: string; beats: number[]; enter: string; back: string; cost: number | null; tier: number | null }[];
 }
 
 /** Bytes in GPU memory: what the app asked WebGL for, and the deck's own render-target estimate. */
@@ -338,6 +341,18 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let pinnedTier: number | null = null;
   /** Per scene: GPU ms of one frame at full resolution and detail (warm-up timing, then the GPU timer). */
   const cost = new Map<number, number>();
+  /** A scene's cost (measured, else its declared hint, else 0 = unknown) and its tier floor. */
+  const sceneCost = (i: number) => cost.get(i) ?? hosts[i]?.def.quality?.cost ?? 0;
+  const sceneFloor = (i: number) => hosts[i]?.def.quality?.tier ?? 0;
+  /**
+   * Per scene, without a GPU timer: the tier the runtime settled on while it was on
+   * screen alone. Its warm-up cost is never corrected then, so on the next visit it
+   * starts there instead of at the tier that cost predicts (and turned out too slow).
+   */
+  const settled = new Map<number, number>();
+  const sceneSettled = (i: number) => settled.get(i) ?? 0;
+  /** An explicit start tier (quality.initial) holds for the first scene. */
+  let firstTier = typeof opts.quality?.initial === 'number';
   const registry = new TransitionRegistry([...builtinTransitions, ...(opts.transitions ?? [])], {
     gfx,
     view,
@@ -551,6 +566,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (!t) return;
     audio.transitionEnd(!runQueued, t.t, t.speed); // finished: the sound rings out (or starts, if due now); cut short: it fades
     cur = t.to.index;
+    // One scene again: its own tier (the pair's tier was for both).
+    if (quality.enter(sceneCost(cur), sceneFloor(cur), sceneSettled(cur))) applyQuality();
     events.emit('transition:end', { from: t.from.def.id, to: t.to.def.id, name: t.def.id });
     moved();
     const again = runQueued && queued;
@@ -572,6 +589,10 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
       if (cur < 0) {
         cur = to;
+        // An explicit start tier keeps its tier (the scene's floor still applies).
+        const keep = firstTier ? quality.info().tier : 0;
+        if (quality.enter(firstTier ? 0 : sceneCost(to), sceneFloor(to), firstTier ? keep : sceneSettled(to))) applyQuality();
+        firstTier = false;
         moved();
         return;
       }
@@ -585,7 +606,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       }
       const run = th.begin(hosts[cur]!, next, reverse, ref);
       // Both scenes render every frame now: make room before the first slow frame.
-      if (quality.expect((cost.get(cur) ?? 0) + (cost.get(to) ?? 0))) applyQuality();
+      if (quality.expect(sceneCost(cur) + sceneCost(to), Math.max(sceneFloor(cur), sceneFloor(to)))) applyQuality();
       events.emit('transition:start', { from: hosts[cur]!.def.id, to: next.def.id, name: run.def.id, reverse, dur: run.dur });
       if (!quiet) audio.transitionStart(run.def.audio, run.dur, reverse, run.mode);
       if (run.dur <= 0) {
@@ -851,8 +872,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   /**
    * Compile everything behind the loading screen: init every scene, render each
-   * at every beat and time it at its last beat (the heaviest scene picks the
-   * start quality tier), then render every transition the deck can use.
+   * at every beat and time it at its last beat (each scene's cost picks its own
+   * quality tier), then render every transition the deck can use.
    * Only one far-away scene holds full-size targets at a time: each is parked
    * again right after its turn. `keep` (after a context restore) is rendered as
    * it is, without touching its state.
@@ -889,7 +910,6 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     await nextFrame();
 
     const measure = pinnedTier === null && (opts.quality?.initial ?? 'measure') === 'measure';
-    let worst = 0;
     for (const h of list) {
       try {
         await h.init();
@@ -905,17 +925,22 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       } else {
         h.warm(A, flushText, snap(h, A));
         if (measure) {
-          // Programs are compiled and targets allocated now: time one frame at the last beat.
+          // Programs are compiled and targets allocated now: time a frame at the last beat,
+          // twice, keeping the faster: the first can still carry one-off work (a program
+          // the driver finishes linking on first use, a texture upload, the first scene's
+          // shared post and text programs), which would give that scene a needlessly low tier.
           h.pose(h.state.n - 1);
           flushText();
-          gfx.sync();
-          const t0 = performance.now();
-          h.render(A);
-          gfx.present(A, { time, black: 0 });
-          gfx.sync();
-          const ms = performance.now() - t0;
+          let ms = Infinity;
+          for (let i = 0; i < 2; i++) {
+            gfx.sync();
+            const t0 = performance.now();
+            h.render(A);
+            gfx.present(A, { time, black: 0 });
+            gfx.sync();
+            ms = Math.min(ms, performance.now() - t0);
+          }
           cost.set(h.index, quality.normalise(ms));
-          worst = Math.max(worst, ms);
           h.reset(0, false);
         }
       }
@@ -923,7 +948,6 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       if (h !== keep && Math.abs(h.index - around) > 1) h.park(true); // free its memory before the next one
       await tick(h.def.title ?? h.def.id);
     }
-    if (worst > 0) quality.pickInitial(worst, gfx.scale);
 
     const far = (h: SceneHost) => h !== keep && Math.abs(h.index - around) > 1;
     for (const late of pairs) {
@@ -1088,7 +1112,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       const gpuMs = timer.poll();
       if (gpuMs !== null) learnGpu(gpuMs);
     }
-    if (quality.frame(interval, th.run !== null)) applyQuality();
+    if (quality.frame(interval, th.run !== null)) {
+      applyQuality();
+      // No GPU timer: remember where frames put this scene (see `settled`).
+      if (!th.run && cur >= 0 && quality.gpuMs === null) settled.set(cur, quality.info().tier);
+    }
     const profiling = prof.active && !prof.manual;
     if (profiling) prof.beginFrame();
     else timer.begin();
@@ -1365,6 +1393,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
             beats: x.def.beats.map((_, b) => beatLen(x, b)),
             enter: refName(x.def.enter ?? defaultTransition),
             back: refName(th.reverseRef(x.def.enter ?? defaultTransition) ?? x.def.enter ?? defaultTransition),
+            cost: cost.get(x.index) ?? null,
+            tier: ((t) => (t === null ? null : Math.max(t, sceneSettled(x.index))))(quality.plan(sceneCost(x.index), sceneFloor(x.index))),
           })),
         };
       },

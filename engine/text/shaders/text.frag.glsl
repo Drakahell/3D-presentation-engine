@@ -9,7 +9,8 @@ precision highp float;
 uniform sampler2D tAtlas;
 uniform vec2 uAtlasSize;
 uniform float uSpread; // distance range in em on each side of the edge
-uniform float uEm;     // atlas texels per em
+uniform float uEm;     // atlas texels per em (distance glyphs; fine ones have uEmHd)
+uniform float uEmHd;
 uniform vec3 uColor;
 uniform float uOpacity;
 uniform vec4 uOutline; // rgb, width (em)
@@ -33,11 +34,12 @@ SHADE
 
 void main() {
   float t = texture(tAtlas, vUv / uAtlasSize).r;
-  bool coverage = vLook.w > .5;
+  bool coverage = abs(vLook.w - 1.) < .5;
+  float em = vLook.w > 1.5 ? uEmHd : uEm;
   float sdRaw = (t - .5) * 2. * uSpread;
   float sd = sdRaw + vLook.z;
   // em per screen pixel, from the atlas texel footprint (outside any branch: derivatives)
-  float px = max(length(fwidth(vUv)) * .70710678 / uEm, 1e-5);
+  float px = max(length(fwidth(vUv)) * .70710678 / em, 1e-5);
 
 #ifdef FIELD
   float f = coverage ? t : clamp(.5 + sd / (2. * uSpread), 0., 1.);

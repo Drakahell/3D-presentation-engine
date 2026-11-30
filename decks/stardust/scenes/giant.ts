@@ -46,7 +46,7 @@ export const giant: SceneDef = {
     'Судьба Земли спорна — она окажется у самой границы. Но океаны выкипят гораздо раньше: Солнце понемногу ярчает, и через миллиард лет на Земле станет слишком жарко.',
   ],
   create({ gfx, view, text, post }) {
-    const world = createWorld(gfx, { fov: 32, view });
+    const world = createWorld(gfx, { fov: 32, view, msaaEncode: true });
     world.focus = [640, 560];
     const chain = post.chain('hot', { halation: { amount: 0.25 } });
     const corona = world.pass(coronaFrag, { uStar: new Vector3(), uR: R0, uColor: lin('#ff9a50', 0.6), uAmount: 1, uReach: 0.8, uStreak: 0.6, uBase: 1 });

@@ -33,7 +33,7 @@ export const protostar: SceneDef = {
     'В центре растут давление и температура. При десяти миллионах градусов начинается термоядерный синтез — и звезда зажигается. Из диска потом соберутся планеты.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 34, view });
+    const world = createWorld(gfx, { fov: 34, view, msaaEncode: true });
     world.focus = [1300, 540];
     const chain = post.chain('hot', { halation: { amount: 0.2 }, bloom: { threshold: 0.8 } });
     const glow = world.pass(coronaFrag, { uStar: new Vector3(), uR: 0.06, uColor: lin('#ffc890', 1), uAmount: 0, uReach: 4, uStreak: 0.3, uBase: 1 });

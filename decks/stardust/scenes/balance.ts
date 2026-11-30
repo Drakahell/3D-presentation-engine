@@ -52,7 +52,7 @@ export const balance: SceneDef = {
     'Это равновесие саморегулируется и держится миллиарды лет — около девяноста процентов жизни звезды, пока в ядре не кончится водород.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 30, view });
+    const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1330, 560];
     const chain = post.chain('hot', { bloom: { strength: 0.35, threshold: 1 }, halation: { amount: 0.2 } });
     const corona = world.pass(coronaFrag, { uStar: new Vector3(), uR: R0, uColor: lin('#ffa860', 0.5), uAmount: 0, uReach: 0.7, uStreak: 0.5, uBase: 1 });

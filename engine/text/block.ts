@@ -30,7 +30,7 @@ import {
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { View } from '../gfx/view';
 import { clamp, hashString, type Ease } from '../core/math';
-import { EM, SPREAD_EM, type GlyphAtlas } from './atlas';
+import { EM, EM_HD, SPREAD_EM, type GlyphAtlas } from './atlas';
 import type { FontRegistry } from './fonts';
 import type { FxInfo, TextFx, UnitState } from './fx';
 import { layoutText, parseColor, type ColorLike, type Layout, type LayoutOptions, type TextContent } from './layout';
@@ -39,14 +39,21 @@ import vertSrc from './shaders/text.vert.glsl';
 
 /** Below this many pixels per em, 'auto' blocks use pixel-exact coverage glyphs. */
 export const RASTER_BELOW = 18;
+/** From this many pixels per em, 'auto' blocks use the fine distance field (corners stay sharp). */
+export const HD_ABOVE = 96;
 
 export interface BlockOptions extends LayoutOptions {
   /** 'screen': logical 1920x1080 units, drawn with the view camera. 'world': a 3D object. */
   space?: 'screen' | 'world';
   /** World units per logical unit in world space (default 0.01: 100-unit text is 1 unit tall). */
   unit?: number;
-  /** Glyph source; 'auto' picks coverage glyphs for small screen text. */
-  render?: 'auto' | 'sdf' | 'raster';
+  /**
+   * Glyph source: 'sdf' distance field (EM texels per em), 'hd' the fine field
+   * (EM_HD: sharp corners on large text), 'raster' pixel-exact coverage. 'auto'
+   * (screen default) picks coverage for small text and 'hd' per glyph from
+   * HD_ABOVE px/em; world blocks default to 'sdf'.
+   */
+  render?: 'auto' | 'sdf' | 'hd' | 'raster';
   x?: number;
   y?: number;
   /** Point of the layout box placed at (x, y), as fractions: [0, 0] top-left, [0.5, 0.5] centre. */
@@ -181,7 +188,7 @@ export class BlockImpl implements TextBlock {
   private layout!: Layout;
   private content: TextContent;
   private style: BlockOptions;
-  private readonly mode: 'auto' | 'sdf' | 'raster';
+  private readonly mode: 'auto' | 'sdf' | 'hd' | 'raster';
   private readonly unit: number;
   private geometry: InstancedBufferGeometry;
   private readonly material: RawShaderMaterial;
@@ -251,6 +258,7 @@ export class BlockImpl implements TextBlock {
       uAtlasSize: atlas.size,
       uSpread: { value: SPREAD_EM },
       uEm: { value: EM },
+      uEmHd: { value: EM_HD },
       uColor: { value: new Vector3(1, 1, 1) },
       uOpacity: { value: opts.opacity ?? 1 },
       uOutline: { value: new Vector4(outline[0], outline[1], outline[2], opts.outline?.width ?? 0) },
@@ -457,8 +465,8 @@ export class BlockImpl implements TextBlock {
 
   /** Called by the text system once per frame before scenes render. */
   sync(atlas: GlyphAtlas, ppu: number): void {
-    const raster = this.mode !== 'sdf';
-    if (this.resolvedGen !== atlas.generation || (raster && this.resolvedPpu !== ppu)) this.resolve(ppu);
+    const perPixel = this.mode === 'auto' || this.mode === 'raster';
+    if (this.resolvedGen !== atlas.generation || (perPixel && this.resolvedPpu !== ppu)) this.resolve(ppu);
     // Pose is rebuilt every frame: a frame without `show` means "at rest".
     if (this.fresh && this.posed) this.reset();
     const g = this.geometry;
@@ -600,10 +608,11 @@ export class BlockImpl implements TextBlock {
         this.mode === 'raster' || (this.mode === 'auto' && Math.max(0, ...L.glyphs.map((g) => g.size)) * ppu < RASTER_BELOW);
       L.glyphs.forEach((g, i) => {
         const px = raster ? Math.round(g.size * ppu * 100) / 100 : 0;
-        const e = atlas.glyph(g.font, g.ch, px);
+        const hd = this.mode === 'hd' || (this.mode === 'auto' && g.size * ppu >= HD_ABOVE);
+        const e = atlas.glyph(g.font, g.ch, px, hd);
         this.origin[i * 3] = g.x;
         this.origin[i * 3 + 1] = g.y;
-        this.origin[i * 3 + 2] = e.raster ? 1 : 0;
+        this.origin[i * 3 + 2] = e.raster ? 1 : e.hd ? 2 : 0;
         this.box.set([e.x0 * g.size, e.y0 * g.size, e.x1 * g.size, e.y1 * g.size], i * 4);
         this.uv.set([e.tx, e.ty, e.tw, e.th], i * 4);
         this.gcx[i] = g.x + ((e.x0 + e.x1) / 2) * g.size;

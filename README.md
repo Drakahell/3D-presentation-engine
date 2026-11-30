@@ -116,7 +116,10 @@ create({ text }) {
   Import font files with `?url` so builds inline them.
 - Glyphs are distance fields (crisp at any scale, `blur`/`dilate`/`outline`/`glow`); screen text below
   18 px per em switches to coverage glyphs rasterised at the exact pixel size (`render: 'auto'`);
-  those ignore `blur`/`dilate`/`outline`/`glow`, so `blurIn` on them is a plain fade.
+  those ignore `blur`/`dilate`/`outline`/`glow`, so `blurIn` on them is a plain fade. From 96 px per em
+  (`HD_ABOVE`) a glyph uses the fine field (192 texels per em instead of 64): a one-channel field rounds
+  corners by about one of its texels, so large titles in 4K keep sharp corners and serifs.
+  `render: 'sdf' | 'hd' | 'raster'` forces one kind (world blocks default to `'sdf'`).
 - `show(p, fx, { by: 'glyph' | 'word' | 'line' | 'block', stagger, order, only, time })` bends units
   towards rest; calls in one frame compose, and a frame without `show` draws the block at rest.
   An effect is any `(unit, q, info) => void`.
@@ -190,10 +193,17 @@ create({ gfx, view, post }) {
 }
 ```
 
-- `createWorld(gfx, { fov, near, far, samples, background, scale, view })`: linear HDR (half float, 4× MSAA
-  by default) with `target.depthTexture`; three's colour management stays off, so light and emissive
-  values are linear for the post chain. `world.draw()` renders; copy `world.target` into `chain.input`
-  or composite it with a world pass.
+- `createWorld(gfx, { fov, near, far, samples, background, scale, view, msaaEncode })`: linear HDR (half
+  float, 4× MSAA by default) with `target.depthTexture`; three's colour management stays off, so light and
+  emissive values are linear for the post chain. `world.draw()` renders; copy `world.target` into
+  `chain.input` or composite it with a world pass.
+- `msaaEncode: true` resolves MSAA in an encoded space (`shaderlib/msaa.glsl`): a plain resolve averages
+  in linear light, so the edge of anything much brighter than 1 on black stays a staircase after the
+  tonemap. The world patches every opaque material to write `c / (1 + max(c))`, resolves, decodes back
+  into the multisampled buffer, then draws blended materials (additive, alpha, custom) in linear light,
+  depth-tested against the opaque part; `target` holds linear HDR as before. Nothing to change in
+  materials; a fragment shader without `main()` is reported. Cost on an RTX 5060: ~0.22 ms per world in
+  1080p (a second resolve and the decode). Off with WEBGL_multisampled_render_to_texture (mobile).
 - `world.shots(s, base, shots, drift)`: the camera starts at `base` and blends towards each shot during
   its beat (`from`/`to` seconds, `ease`); `drift` adds a slow handheld sway unless `s.reduced`.
 - `world.focus`: shifts the projection so the look target lands on a stage point (text columns stay free
@@ -227,8 +237,17 @@ create({ gfx, post }) {
   white balance, lift/gamma/gain, contrast, saturation, LUT (`parseCube(text)` of a `.cube?raw`
   import, or `lutFromFunction`), vignette, grain (canvas pixels), fade.
 - Dynamic resolution: scenes and resizable targets run at the render size = canvas x tier scale;
-  `present` upsamples (with light sharpening). Tiers go 1 -> 0.5 scale, then `s.quality` drops to
-  0.75 and 0.5 for scenes to cut steps. Down fast, up slow, never up during a transition; with
+  below scale 1 `present` upscales edge-directed (EASU-like, one pass: 12 texels, a Lanczos-2-like kernel
+  stretched along edges, clamped to the 2x2 texels so it cannot ring) with clamped extra contrast.
+  Tiers go 1 -> 0.5 scale, then `s.quality` drops to 0.75 and 0.5 for scenes to cut steps.
+- The tier belongs to the scene: each scene is timed during the warm-up and gets the best tier its own
+  cost fits (shown at once on arrival, start included), a transition the tier both scenes fit together.
+  One heavy scene no longer lowers the others: on an RTX 5060 in 4K every stardust scene starts at full
+  resolution except `cloud` (scale 0.5). `SceneDef.quality = { tier, cost }`: `tier` is the best tier the
+  scene is ever shown at (a floor), `cost` its GPU ms at full resolution until it is measured.
+  `debug.state().scenes[i]` shows each scene's measured `cost` and its `tier`. Without a GPU timer
+  (Firefox, Safari) a scene's cost stays the warm-up estimate, so the tier frames settled it on is
+  remembered and the next visit starts there. Down fast, up slow, never up during a transition; with
   `EXT_disjoint_timer_query_webgl2` the GPU time decides (late frames with an idle GPU are ignored).
   Without it, a step down that does not make frames faster (after up to 3 more tries, since vsync
   hides small gains) is undone and the interval is taken as a frame-rate cap (30 Hz projector,
@@ -237,9 +256,10 @@ create({ gfx, post }) {
   frame at canvas resolution (`sharpText`, default on; not during transitions). It always ends up
   above the rest of the frame, so draw text last; text drawn into other targets stays as it is.
   Before a transition the tier drops ahead of time if the two scenes' known costs do not fit.
-  Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })`.
+  Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })` (`initial`: a fixed tier
+  for the first scene).
 - Warm-up: before the first frame every scene is rendered at every beat and every transition once,
-  behind a loading screen; the heaviest scene is timed to pick the start tier. Far scenes are parked
+  behind a loading screen; each scene's last beat is timed (best of two frames) for its tier. Far scenes are parked
   again right after their turn, so memory peaks at one scene's targets plus the start neighbourhood.
   `warm: 'near'` warms only the start scene's neighbours and the rest in the background.
 - Lost WebGL context (also while loading): the deck stops, waits for the restore, calls `restore()`

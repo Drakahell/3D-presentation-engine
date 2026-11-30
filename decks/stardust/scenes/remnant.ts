@@ -54,7 +54,7 @@ export const remnant: SceneDef = {
     'Из-за горизонта событий не может вырваться даже свет. Мы видим только раскалённый газ вокруг — его изображение изогнуто гравитацией: верх диска виден и над дырой, и под ней.',
   ],
   create({ gfx, view, text, post }) {
-    const world = createWorld(gfx, { fov: 30, view });
+    const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1330, 540];
     const chain = post.chain('deep', { bloom: { strength: 0.45 } });
     const hole = world.pass(holeFrag, { uHole: new Vector3(), uS: HOLE, uAmount: 0, uDetail: 1, tSky: null, uSkyI: 0.08 });

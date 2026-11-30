@@ -45,7 +45,7 @@ export const fusion: SceneDef = {
     'Солнце каждую секунду перерабатывает около шестисот миллионов тонн водорода. И около четырёх миллионов тонн массы ежесекундно превращаются в свет.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 35, view, background: [0.03, 0.008, 0.002, 1] });
+    const world = createWorld(gfx, { fov: 35, view, background: [0.03, 0.008, 0.002, 1], msaaEncode: true });
     world.focus = [1300, 540];
     const chain = post.chain('hot', { bloom: { threshold: 1.1 } });
     const flash = world.pass(coronaFrag, { uStar: new Vector3(), uR: 0.12, uColor: lin('#ffe2b8', 1), uAmount: 0, uReach: 5, uStreak: 0.8, uBase: 1 });

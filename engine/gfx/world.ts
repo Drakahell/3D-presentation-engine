@@ -11,21 +11,40 @@
 // Colour: three's colour management is off and the renderer writes linear
 // values, so lights and emissive colours are linear HDR for the post chain.
 // Albedo textures from loadTexture(url, { srgb: true }) are decoded by the GPU.
+//
+// msaaEncode (shaderlib/msaa.glsl): the draw runs in two parts. Opaque
+// materials (patched automatically) write encoded colour and are resolved; a
+// pass decodes the result back into the multisampled buffer, then blended
+// materials (additive, alpha, custom) draw over it in linear light, depth-tested
+// against the opaque depth. `target` holds linear HDR either way.
 import {
+  BufferAttribute,
+  BufferGeometry,
   ClampToEdgeWrapping,
+  GLSL3,
   LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
+  Mesh,
+  NoBlending,
   NoColorSpace,
+  NormalBlending,
   PerspectiveCamera,
+  RawShaderMaterial,
   RepeatWrapping,
   Scene,
+  Sphere,
   SRGBColorSpace,
   Texture,
   Vector3,
+  type Material,
+  type Object3D,
+  type WebGLProgramParametersWithUniforms,
+  type WebGLRenderer,
 } from 'three';
 import type { SceneState } from '../core/beats';
 import { ease as easing, lerp, type Ease } from '../core/math';
+import msaaGlsl from '../shaderlib/msaa.glsl';
 import type { Gfx, Pass, PassOptions, RenderTarget, Rgba } from './gfx';
 import type { View } from './view';
 
@@ -41,6 +60,12 @@ export interface WorldOptions {
   background?: Rgba;
   /** Target size relative to the render size (default 1). */
   scale?: number;
+  /**
+   * Resolve MSAA in an encoded space so bright edges on dark keep their
+   * antialiasing (default false). Opaque materials are patched to encode their
+   * output; blended ones draw afterwards, unchanged. Needs samples > 0.
+   */
+  msaaEncode?: boolean;
   /** Needed for `focus` (ctx.view). */
   view?: View;
 }
@@ -99,8 +124,11 @@ const v = new Vector3();
 export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const scene = new Scene();
   const camera = new PerspectiveCamera(o.fov ?? 35, 16 / 9, o.near ?? 0.05, o.far ?? 500);
-  const target = gfx.target({ type: 'half', samples: o.samples ?? 4, depthTexture: true, scale: o.scale });
+  const samples = o.samples ?? 4;
+  const target = gfx.target({ type: 'half', samples, depthTexture: true, scale: o.scale });
   const clear = o.background ?? [0, 0, 0, 1];
+  const encoder = o.msaaEncode && samples > 0 ? createEncoder(gfx.renderer, target) : null;
+  const clearEnc: Rgba = encoder ? encodeRgba(clear) : clear;
   const passes = new Set<Pass>();
   const invViewProj = new Matrix4();
   const look = new Vector3();
@@ -130,7 +158,8 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     focus: null,
     draw() {
       syncCamera();
-      gfx.draw(scene, camera, target, { color: clear, label: 'world' });
+      if (encoder) encoder.draw(gfx, scene, camera, clearEnc);
+      else gfx.draw(scene, camera, target, { color: clear, label: 'world' });
       for (const p of passes) {
         const u = p.uniforms;
         u.tScene!.value = target.texture;
@@ -190,9 +219,150 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     },
     dispose() {
       for (const p of [...passes]) p.dispose();
+      encoder?.dispose();
       gfx.free(target);
     },
   } satisfies World);
+}
+
+// ---------- msaaEncode ----------
+
+interface Encoder {
+  draw(gfx: Gfx, scene: Scene, camera: PerspectiveCamera, clear: Rgba): void;
+  dispose(): void;
+}
+
+const encodeRgba = (c: Rgba): Rgba => {
+  const m = 1 + Math.max(0, c[0], c[1], c[2]);
+  return [Math.max(0, c[0]) / m, Math.max(0, c[1]) / m, Math.max(0, c[2]) / m, c[3]];
+};
+
+/** Opaque = replaces what is under it (the encode is exact for it); everything blended draws later in linear light. */
+const isOpaque = (m: Material) => !m.transparent && (m.blending === NormalBlending || m.blending === NoBlending);
+
+const MAIN = /\bvoid\s+main\s*\(\s*(?:void)?\s*\)/;
+const OUTPUT = /(?:layout\s*\([^)]*\)\s*)?\bout\s+(?:(?:highp|mediump|lowp)\s+)?vec4\s+(\w+)\s*;/;
+const patched = new WeakSet<Material>();
+const warned = new WeakSet<Material>();
+
+/** Rename the shader's main and wrap it: run it, then encode what it wrote. */
+function encodeFragment(src: string, m: Material): string {
+  if (!MAIN.test(src)) {
+    if (!warned.has(m)) {
+      warned.add(m);
+      console.warn(`[world] msaaEncode: no main() in the fragment shader of material "${m.name || m.type}"; its colour is not encoded (wrong brightness)`);
+    }
+    return src;
+  }
+  // GLSL3 raw shaders declare their output; three's built-in materials write gl_FragColor (#defined to its output).
+  const out = OUTPUT.exec(src)?.[1] ?? 'gl_FragColor';
+  return `${src.replace(MAIN, 'void worldMain_()')}\n${msaaGlsl}\nvoid main() {\n  worldMain_();\n  ${out}.rgb = msaaEncode(${out}.rgb);\n}\n`;
+}
+
+function patchEncode(m: Material): void {
+  if (patched.has(m)) return;
+  patched.add(m);
+  const before = m.onBeforeCompile; // may be the prototype's (shader hot reload records materials there)
+  const key = m.customProgramCacheKey;
+  m.onBeforeCompile = function (this: Material, shader: WebGLProgramParametersWithUniforms, renderer: WebGLRenderer) {
+    before.call(this, shader, renderer);
+    shader.fragmentShader = encodeFragment(shader.fragmentShader, this);
+  };
+  m.customProgramCacheKey = function (this: Material) {
+    return `${key.call(this)}|msaa-encode`;
+  };
+  m.needsUpdate = true;
+}
+
+const DECODE_VERT = `precision highp float;
+in vec2 position;
+void main() { gl_Position = vec4(position, 0., 1.); }`;
+
+const DECODE_FRAG = `precision highp float;
+precision highp sampler2D;
+uniform sampler2D tSrc;
+out vec4 o;
+${msaaGlsl}
+void main() {
+  vec4 c = texelFetch(tSrc, ivec2(gl_FragCoord.xy), 0);
+  o = vec4(msaaDecode(c.rgb), c.a);
+}`;
+
+function createEncoder(renderer: WebGLRenderer, target: RenderTarget): Encoder | null {
+  // With render-to-texture MSAA the resolved texture is the attachment itself:
+  // decoding it in place would be a feedback loop. Fall back to a plain resolve.
+  if (renderer.extensions.has('WEBGL_multisampled_render_to_texture')) {
+    console.warn('[world] msaaEncode is off: WEBGL_multisampled_render_to_texture resolves in place');
+    return null;
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 3, -1, -1, 3]), 2));
+  geo.boundingSphere = new Sphere(new Vector3(), 1e6);
+  // Transparent so three draws it with the blended objects, first (renderOrder),
+  // over the opaque part already resolved. It reads the resolved texture and
+  // writes every sample of the multisampled colour buffer (another attachment:
+  // no feedback loop); the multisampled depth stays for the blended objects.
+  const mat = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: DECODE_VERT,
+    fragmentShader: DECODE_FRAG,
+    uniforms: { tSrc: { value: null } },
+    transparent: true,
+    blending: NoBlending,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const decode = new Mesh(geo, mat);
+  decode.frustumCulled = false;
+  decode.renderOrder = -1e9;
+  decode.matrixAutoUpdate = false;
+
+  const opaque = new Set<Material>();
+  const blended = new Set<Material>();
+  const sort = (obj: Object3D) => {
+    const m = (obj as Mesh).material as Material | Material[] | undefined;
+    if (!m) return;
+    for (const x of Array.isArray(m) ? m : [m]) {
+      if (!x.visible) continue; // hidden by the scene: stays hidden
+      (isOpaque(x) ? opaque : blended).add(x);
+    }
+  };
+  const hide = (set: Set<Material>, hidden: boolean) => {
+    for (const m of set) m.visible = !hidden;
+  };
+
+  return {
+    draw(gfx, scene, camera, clear) {
+      opaque.clear();
+      blended.clear();
+      scene.traverseVisible(sort);
+      for (const m of opaque) patchEncode(m);
+      // 1. opaque, encoded; three resolves its colour into target.texture (depth is
+      //    resolved once, after part 2: nothing reads it in between)
+      hide(blended, true);
+      target.resolveDepthBuffer = false;
+      try {
+        gfx.draw(scene, camera, target, { color: clear, label: 'world' });
+      } finally {
+        hide(blended, false);
+        target.resolveDepthBuffer = true;
+      }
+      // 2. decode into the multisampled buffer, then everything blended, in linear light
+      mat.uniforms.tSrc!.value = target.texture;
+      hide(opaque, true);
+      scene.add(decode);
+      try {
+        gfx.draw(scene, camera, target, { clear: false, label: 'world:blend' });
+      } finally {
+        scene.remove(decode);
+        hide(opaque, false);
+      }
+    },
+    dispose() {
+      mat.dispose();
+      geo.dispose();
+    },
+  };
 }
 
 export interface TextureOptions {

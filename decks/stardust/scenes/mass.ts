@@ -45,7 +45,7 @@ export const mass: SceneDef = {
     'Чем тяжелее звезда, тем жарче ядро и тем быстрее она сжигает топливо. Карлик будет тлеть триллион лет, Солнце проживёт десять миллиардов, а гигант сгорит за десять миллионов.',
   ],
   create({ gfx, view, text, post }) {
-    const world = createWorld(gfx, { fov: 30, view });
+    const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1060, 520];
     const chain = post.chain('hot', { bloom: { strength: 0.35, threshold: 1 } });
     const glows = KINDS.map((k, i) =>

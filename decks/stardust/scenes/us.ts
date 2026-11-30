@@ -32,7 +32,7 @@ export const us: SceneDef = {
     'Спасибо! Теперь — ваши вопросы.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 30, view });
+    const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1320, 540];
     const chain = post.chain('deep', { bloom: { strength: 0.4, threshold: 0.7 } });
 

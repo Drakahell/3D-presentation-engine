@@ -37,7 +37,7 @@ export const scale: SceneDef = {
     'Звёзд во Вселенной больше, чем песчинок на всех пляжах Земли. И каждая проходит одну и ту же жизнь — о ней и поговорим.',
   ],
   create({ gfx, view, text, post, rng }) {
-    const world = createWorld(gfx, { fov: 55, near: 0.005, far: 3000, view });
+    const world = createWorld(gfx, { fov: 55, near: 0.005, far: 3000, view, msaaEncode: true });
     world.focus = [1250, 560];
     const chain = post.chain('deep', { bloom: { strength: 0.38, threshold: 0.6 } });
     const ts = typesetter(text);

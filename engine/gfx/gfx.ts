@@ -133,7 +133,7 @@ export interface Gfx {
   copy(src: RenderTarget | Texture, dst: RenderTarget | null): void;
   draw(scene: Object3D, camera: Camera, target: RenderTarget | null, options?: DrawOptions): void;
   clear(target: RenderTarget | null, color?: Rgba): void;
-  /** Final output to the canvas (upsampled from the render size, sharpened when scaled down). */
+  /** Final output to the canvas (edge-directed upscale from the render size when scaled down). */
   present(src: RenderTarget, opts: { time: number; black: number }): void;
   /** Same gfx whose new targets belong to `owner` (for parking). */
   scoped(owner: object): Gfx;
@@ -282,7 +282,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
   }
 
   const copyPass = pass(copyFrag, { tSrc: null }, { label: 'copy' });
-  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0, uSharpen: 0 }, { label: 'present' });
+  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0, uSharpen: 0, uUpscale: 0 }, { label: 'present' });
 
   const isTarget = (x: RenderTarget | Texture): x is RenderTarget => (x as RenderTarget).isWebGLRenderTarget === true;
 
@@ -345,8 +345,10 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       presentPass.uniforms.tSrc!.value = src.texture;
       presentPass.uniforms.uTime!.value = time;
       presentPass.uniforms.uBlack!.value = black;
-      // Upsampling softens the image: give back some edge contrast, more the lower the scale.
-      presentPass.uniforms.uSharpen!.value = src.width < canvasSize.x ? Math.min(0.6, (canvasSize.x / src.width - 1) * 1.2) : 0;
+      // Below scale 1: edge-directed upscale, plus clamped contrast that grows as the scale drops.
+      const up = src.width < canvasSize.x;
+      presentPass.uniforms.uUpscale!.value = up ? 1 : 0;
+      presentPass.uniforms.uSharpen!.value = up ? Math.min(0.35, (canvasSize.x / src.width - 1) * 0.5) : 0;
       presentPass.render(null);
     },
     scoped(owner) {
