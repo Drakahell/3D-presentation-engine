@@ -5,6 +5,7 @@
 //   transition  pick a neighbour pair and direction, drag q to scrub it
 //   audio       context state, rendered sounds, voices, mute
 //   controls    pause, +1 frame, handoffs on/off, quality tier, copy the frame address
+//   profile     GPU ms per section (self / with children), draw calls, over 1 s windows
 //
 // Every scrub goes through deck.debug.seek, so what you see is exactly what
 // `npm run capture -- <deck> "<address>"` renders.
@@ -31,6 +32,7 @@ const CSS = `
 #deck-hud button.on{background:#2f4ba8;border-color:#5b78d9}
 #deck-hud input[type=range]{flex:1;accent-color:#5b78d9}
 #deck-hud code{color:#9fe3c1;word-break:break-all}
+#deck-hud .prof{white-space:pre;font-size:11px;line-height:1.35;max-height:40vh;overflow:auto;color:#c3cad9}
 `;
 
 export function mountHud(deck: Deck, { show = false } = {}): () => void {
@@ -59,7 +61,9 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       <button data-k="handoff" title="scene handoff data on/off (off = fallbacks)">handoff</button>
       <select data-k="tier" title="quality tier"></select>
       <button data-k="copy" title="copy the frame address">copy address</button>
+      <button data-k="prof" title="GPU time per section (1 s windows)">profile</button>
     </div>
+    <div class="prof" data-k="profout" hidden></div>
     <div class="row"><code data-k="addr"></code></div>
     <div class="row" data-k="msg"></div>`;
   document.body.appendChild(root);
@@ -167,6 +171,34 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   });
   el('handoff').addEventListener('click', () => deck.debug.handoff(!st.handoffs));
   el('mute').addEventListener('click', () => deck.audio.toggleMute());
+  // --- profiler: 1 s windows (restarting keeps each report cheap and current)
+  let profiling = false;
+  let profAt = 0;
+  const profOut = el('profout');
+  el('prof').addEventListener('click', () => {
+    profiling = !profiling;
+    deck.debug.profile(profiling);
+    profAt = performance.now();
+    profOut.hidden = !profiling;
+    profOut.textContent = profiling ? 'collecting…' : '';
+    el('prof').classList.toggle('on', profiling);
+  });
+  const ms = (v: number | null | undefined) => (v === null || v === undefined ? '   –  ' : v.toFixed(2).padStart(6));
+  const showProfile = () => {
+    const f = deck.debug.profile().frames;
+    deck.debug.profile(true); // next window
+    if (!f) return;
+    const lines = [
+      `${f.frames} frames · cpu ${f.cpu.median.toFixed(2)} (p95 ${f.cpu.p95.toFixed(2)}) · gpu ${f.gpu ? `${f.gpu.median.toFixed(2)} (p95 ${f.gpu.p95.toFixed(2)})` : 'n/a'} ms`,
+      `${f.calls} calls · ${(f.triangles / 1e3).toFixed(0)}k tris · ${(f.points / 1e3).toFixed(0)}k pts · ${f.instances} objects`,
+      '  self   total  calls  section',
+    ];
+    for (const s of f.sections) {
+      if ((s.totalMs ?? 0) < 0.01 && s.calls < 0.5) continue;
+      lines.push(`${ms(s.selfMs)} ${ms(s.totalMs)} ${s.calls.toFixed(0).padStart(5)}  ${'  '.repeat(s.depth)}${s.path.split(' > ').pop()}`);
+    }
+    profOut.textContent = lines.join('\n');
+  };
   tier.addEventListener('change', () => deck.debug.tier(tier.value === 'auto' ? null : Number(tier.value)));
   el('copy').addEventListener('click', () => {
     const a = deck.debug.address();
@@ -209,7 +241,15 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       `${(1000 / Math.max(1, qi.frameMs)).toFixed(0)} fps · ${qi.frameMs.toFixed(1)} ms · gpu ${qi.gpuMs?.toFixed(1) ?? '–'} ms` +
       ` · tier ${qi.tier} ×${qi.scale} d${qi.detail}${qi.capMs ? ` · cap ${qi.capMs.toFixed(0)} ms` : ''}`;
     const t = st.targets;
-    el('mem').textContent = `targets ${t.targets} (${t.parked} parked) · ~${(t.bytes / 2 ** 20).toFixed(0)} MB`;
+    const g = deck.gfx.glstats; // counters only: no profile report 12 times a second
+    const mb = (b: number) => (b / 2 ** 20).toFixed(0);
+    el('mem').textContent =
+      `targets ${t.targets} (${t.parked} parked) · ~${mb(t.bytes)} MB` +
+      (g ? ` · gl ${mb(g.textures + g.renderbuffers + g.buffers)} MB (tex ${mb(g.textures)}, rb ${mb(g.renderbuffers)}, buf ${mb(g.buffers)})` : '');
+    if (profiling && now - profAt > 1000) {
+      profAt = now;
+      showProfile();
+    }
     const a = st.audio;
     el('aud').textContent = !a.enabled
       ? 'audio off'

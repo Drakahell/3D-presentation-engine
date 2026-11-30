@@ -74,7 +74,7 @@ export function createFx(gfx: Gfx, view: View): Fx {
   const fx: Fx = {
     prepare(src, { mips = false, linear = false, slot: name } = {}) {
       const out = slot(name ?? `prepare:${mips ? 'm' : ''}${linear ? 'l' : ''}`, { type: 'half', mips });
-      if (!prepare) passes.push((prepare = gfx.pass(prepareFrag, { tSrc: null, uLinear: 0 })));
+      if (!prepare) passes.push((prepare = gfx.pass(prepareFrag, { tSrc: null, uLinear: 0 }, { label: 'fx.prepare' })));
       prepare.uniforms.tSrc!.value = tex(src);
       prepare.uniforms.uLinear!.value = linear ? 1 : 0;
       prepare.render(out); // three regenerates the mip chain after rendering into a mipmapped target
@@ -87,7 +87,7 @@ export function createFx(gfx: Gfx, view: View): Fx {
       const key = name ?? `blur:${s}`;
       const a = slot(`${key}:a`, { type: 'half', scale: s });
       const b = slot(`${key}:b`, { type: 'half', scale: s });
-      if (!blur) passes.push((blur = gfx.pass(blurFrag, { tSrc: null, uStep: [0, 0] })));
+      if (!blur) passes.push((blur = gfx.pass(blurFrag, { tSrc: null, uStep: [0, 0] }, { label: 'fx.blur' })));
       const u = blur.uniforms;
       const px = Math.max(0.5, (radius * a.height) / 4); // 9 taps cover ±4 steps ≈ ±2 sigma
       u.tSrc!.value = tex(src);

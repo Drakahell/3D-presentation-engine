@@ -130,7 +130,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     focus: null,
     draw() {
       syncCamera();
-      gfx.draw(scene, camera, target, { color: clear });
+      gfx.draw(scene, camera, target, { color: clear, label: 'world' });
       for (const p of passes) {
         const u = p.uniforms;
         u.tScene!.value = target.texture;

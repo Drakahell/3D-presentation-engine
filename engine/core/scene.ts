@@ -196,7 +196,10 @@ export class SceneHost {
       this.deps.gfx.clear(out);
       return;
     }
+    const prof = this.deps.gfx.profiler;
+    prof.push(`scene:${this.def.id}`);
     this.guard('render', () => this.inst!.render(out, this.state));
+    prof.pop();
     if (this.failed) this.deps.gfx.clear(out);
   }
 

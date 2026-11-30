@@ -10,7 +10,8 @@
     "capture": "node tools/capture.mjs",
     "test:visual": "node tools/capture.mjs --test",
     "test:audio": "node tools/audio-test.mjs",
-    "test:show": "node tools/show-test.mjs"
+    "test:show": "node tools/show-test.mjs",
+    "bench": "node tools/bench.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

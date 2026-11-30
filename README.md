@@ -1,6 +1,6 @@
 # WebGL decks
 
-Engine for cinematic single-file WebGL2 presentations. Architecture and roadmap: [ARCHITECTURE.md](ARCHITECTURE.md).
+Engine for cinematic single-file WebGL2 presentations. Architecture (as built): [ARCHITECTURE.md](ARCHITECTURE.md); audit, measurements and the next stages: [ENGINE_ROADMAP.md](ENGINE_ROADMAP.md).
 
 ## Commands
 
@@ -15,6 +15,9 @@ npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captu
 npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
 npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
 npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
+npm run bench -- stardust                # performance on this machine's GPU: every beat and transition (see below)
+npm run bench -- bench --sections        # the stress deck, with GPU ms per pass
+npm run bench -- stardust --check        # compare with tests/perf/stardust/<machine>@1920x1080.json (--save writes it)
 ```
 
 The deck name is a folder in `decks/`; `sandbox` is the default.
@@ -22,6 +25,9 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
 ## Decks
 
 - `sandbox` — engine test bed: one scene or transition per feature.
+- `bench` — stress cases for measurements (not a talk): 10k / 100k instanced and 10k separate objects, 50k
+  animated particles and 1M points, a 2 km procedural field of 170k objects, PBR with 8 point lights and a shadow
+  map, 2 000 translucent panes, 200 world-space text blocks; every transition puts two of them on screen.
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -56,11 +62,14 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling)
   ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
                      runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
+  gfx/profiler.ts    frame profiler: GPU ms per labelled section, CPU ms, draw counters (debug.profile)
+  gfx/glstats.ts     GL counters for measurements: GPU memory requested, compile time, instances drawn
   dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, audio/, assets/
 tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio and show tests
 tests/visual/<deck>/ frames.json + baseline PNGs
 tests/audio/<deck>.json  stored hashes of every sound take (npm run test:audio)
+tests/perf/<deck>/   benchmark results per machine and size (npm run bench -- <deck> --save)
 ```
 
 ## Writing a deck
@@ -353,6 +362,39 @@ frame rendered right now), `debug.state()`. Scenes must derive what they draw fr
 ms, quality tier, render targets and their memory, the running transition. Drag the beat bar to scrub the
 scene, pick a neighbour pair and drag q to scrub a transition (both pause), +1 frame, handoffs on/off,
 pin a tier, copy the address for `npm run capture`. After a click the HUD gives the keyboard back, so Space and the arrows navigate again.
+The memory line adds what the deck really asked WebGL for (textures, renderbuffers, buffers). **profile** shows
+GPU ms per section (self and with children) and draw calls, over 1 s windows.
+
+**Profiler** (`deck.debug.profile(true | false)`, any build with `?debug`): the frame is cut into consecutive
+timer-query segments, one per labelled section — `scene:<id>`, `transition:<id>`, and inside them `world`,
+`post` (`bloom.down`, `bloom.up`, `composite`), `text`, `fx.prepare`, `fx.blur`, `copy`, `present`, and any
+`gfx.pass(…, { label })` / `gfx.draw(…, { label })` / `gfx.profiler.push(label)`…`pop()` of a deck. The report
+has per frame: CPU ms of the deck's frame function, GPU ms (sum of the segments), draw calls, triangles, points,
+objects (instances drawn); per section: mean GPU self / total ms and counters; plus memory and startup (time to
+ready, warm-up, programs linked). Timer queries cannot nest, so while it runs the profiler's segments also feed
+the quality controller. GL statistics (`engine/gfx/glstats.ts`) are installed in dev builds and with `?debug`
+or `?profile`: they wrap a few GL calls; no pixel changes (visual tests run with them).
+
+**Benchmark** (`npm run bench -- <deck> [address...]`): builds, opens `?debug&profile` in headless Edge on the
+**real GPU**, pins tier 0, and for every beat end and every neighbour transition at q 0.5 (or the given
+addresses), 3 rounds of 1 s each; the rounds go across all addresses in turn (round 1 of every address, then
+round 2, ...), so a stretch of outside load spoils one round of many rows, not every round of a few. Each round
+seeks, settles (0.5 s, then 0.15 s) and throws away warm-up frames (0.6 s, then 0.3 s). Frames are rendered
+back to back by `debug.measure()` with the live loop silent: at a 60 Hz cap a light frame lets GPU clocks drop
+and its time inflate several-fold, and a heavy frame drawn by the live loop between batches doubled times at
+random. The best round is kept (other GPU users only add time); rows whose rounds differ by more than 10 % are
+marked UNSTABLE. A `--check` right after `--save` (RTX 5060): GPU-bound rows within ±2 %, CPU-bound rows
+within 0.1 ms. `--save` writes `tests/perf/<deck>/<machine>@<WxH>.json`, `--check` compares against it
+(slower = GPU median +10 % and +0.3 ms, or CPU median +10 % and 3 ticks of the browser clock), measures the
+slower rows again in a fresh page, keeps the better result and exits 1 if they are still slower;
+`--sections` prints the section tree, `--json file`, `--size`, `--tier`, `--seconds`, `--rounds`; unknown
+options are refused. A `*` after the GPU time marks a **CPU-bound** row (CPU ≥ 80 % of GPU): timer queries
+measure the GPU timeline including its idle gaps, so there the "GPU" time is really the submission time.
+CPU times are multiples of the browser's coarsened clock (0.1 ms on a file:// page; printed as "cpu clock").
+Without GPU timer queries (Firefox, some drivers; SwiftShader exposes them but never answers, which is detected
+after 3 s) each measured frame ends with `gl.finish()` and its wall time is the GPU time (`gpuSource: 'finish'`,
+no per-section GPU times). Compile time is what WebGL calls wait for: ANGLE compiles in the background, so most
+of the cost shows in the warm-up time instead.
 
 **Shader hot reload** (dev server): saving a `.glsl` swaps the new source into every live material that
 uses it (also through `#include`) and recompiles it; position, state and targets stay. A compile error is

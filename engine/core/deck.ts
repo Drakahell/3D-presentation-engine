@@ -13,6 +13,8 @@ import { createFx } from '../fx/fx';
 import { TransitionHost } from '../fx/host';
 import { TransitionRegistry, type TransitionDef, type TransitionRef } from '../fx/transition';
 import { createContext, createGfx, type Gfx, type GfxStats, type RenderTarget } from '../gfx/gfx';
+import { instrumentGl } from '../gfx/glstats';
+import type { ProfileReport } from '../gfx/profiler';
 import { createPost, type PostOptions } from '../gfx/post';
 import { GpuTimer, Quality, type QualityInfo, type QualityOptions } from '../gfx/quality';
 import { createView, type View } from '../gfx/view';
@@ -168,6 +170,37 @@ export interface DebugState {
   scenes: { id: string; title: string; beats: number[]; enter: string; back: string }[];
 }
 
+/** Bytes in GPU memory: what the app asked WebGL for, and the deck's own render-target estimate. */
+export interface MemoryReport {
+  /** null when GL statistics are not installed (installed in dev builds and with ?debug or ?profile). */
+  gl: { textures: number; renderbuffers: number; buffers: number; total: number } | null;
+  targets: GfxStats;
+}
+
+export interface StartupReport {
+  /** ms from createDeck() to the first scene running (fonts, scene init, warm-up). */
+  readyMs: number;
+  /** ms of the warm-up (every scene's beats and transitions rendered once). */
+  warmMs: number;
+  /** Programs linked and ms spent waiting for compilation up to the start (null without GL statistics). */
+  programs: number | null;
+  compileMs: number | null;
+  maxCompileMs: number | null;
+}
+
+export interface DeckProfile {
+  /** The frame profiler is collecting. */
+  profiling: boolean;
+  /** GPU timer queries available (GPU times are null otherwise). */
+  timer: boolean;
+  /** Measured frames whose GPU results have not arrived yet (wait for 0 after stopping). */
+  inFlight: number;
+  /** Frames collected since profiling started (null: none yet). */
+  frames: ProfileReport | null;
+  memory: MemoryReport;
+  startup: StartupReport;
+}
+
 export interface Deck {
   readonly events: Emitter<DeckEvents>;
   readonly gfx: Gfx;
@@ -211,6 +244,20 @@ export interface Deck {
     address(): string;
     /** Render one frame now and return the canvas as a data URL (PNG by default; `quality` 0..1 for JPEG / WebP). */
     capture(type?: string, quality?: number): string;
+    /**
+     * Frame profiler: true starts collecting (clears earlier frames), false stops (keeps them);
+     * no argument just reads. GPU time per section, CPU time, draw counters, memory, startup.
+     * `manual` (benchmarks): profile only frames rendered by measure(), not the live loop.
+     */
+    profile(on?: boolean, opts?: { manual?: boolean }): DeckProfile;
+    /**
+     * Render up to `frames` profiled frames back to back, now (the GPU works without
+     * pauses, at its working clocks); returns how many were rendered (fewer when earlier
+     * results are still unread). CPU time per frame is the render submission only.
+     * Without GPU timer queries each frame ends with gl.finish() and its wall time is
+     * reported as the GPU time (ProfileReport.gpuSource 'finish').
+     */
+    measure(frames: number): number;
     state(): DebugState;
   };
   dispose(): void;
@@ -244,6 +291,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     if (s.id.includes('/')) throw new Error(`scene id "${s.id}" must not contain "/"`);
     ids.add(s.id);
   }
+  const createdAt = performance.now();
+  const startup: StartupReport = { readyMs: 0, warmMs: 0, programs: null, compileMs: null, maxCompileMs: null };
   const params = new URLSearchParams(location.search);
   const title = opts.title ?? (document.title || 'Presentation');
   const uiOpts = opts.ui === false ? null : (opts.ui ?? {});
@@ -273,7 +322,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     return null;
   }
 
-  const gfx = createGfx(canvas, gl);
+  // Measurements: count allocations, compiles and instances in dev builds and on request.
+  const glstats = import.meta.env.DEV || params.has('debug') || params.has('profile') ? instrumentGl(gl, canvas) : null;
+  const gfx = createGfx(canvas, gl, glstats);
   const view = createView();
   const events = new Emitter<DeckEvents>();
   const text = createText(gfx, view, opts.fonts);
@@ -979,8 +1030,16 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     }
     audio.prefetch([...new Set(names)]);
   }
+  const warmStart = performance.now();
   await warmUp(startAt.idx, 'Loading', null);
+  startup.warmMs = performance.now() - warmStart;
+  if (glstats) {
+    startup.programs = glstats.programs;
+    startup.compileMs = glstats.compileMs;
+    startup.maxCompileMs = glstats.maxCompileMs;
+  }
   await go(startAt.idx, { beat: startAt.beat });
+  startup.readyMs = performance.now() - createdAt;
   if (opts.auto?.start || params.has('auto')) setAuto(true);
   const releaseAwake = keepAwake();
 
@@ -1005,28 +1064,42 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   // ---------- frame loop ----------
   let lastNow = -1;
+  const prof = gfx.profiler;
+  const learnGpu = (gpuMs: number) => {
+    quality.gpu(gpuMs);
+    // Learn the current scene's real cost (only frames with one scene on screen).
+    if (!th.run && cur >= 0 && !quality.settling) {
+      const full = quality.normalise(gpuMs);
+      const prev = cost.get(cur);
+      cost.set(cur, prev === undefined ? full : prev + (full - prev) * 0.05);
+    }
+  };
   const frame = (dt: number, now: number) => {
+    const t0 = performance.now();
     const interval = lastNow < 0 ? 0 : now - lastNow;
     lastNow = now;
-    const gpuMs = timer.poll();
-    if (gpuMs !== null) {
-      quality.gpu(gpuMs);
-      // Learn the current scene's real cost (only frames with one scene on screen).
-      if (!th.run && cur >= 0 && !quality.settling) {
-        const full = quality.normalise(gpuMs);
-        const prev = cost.get(cur);
-        cost.set(cur, prev === undefined ? full : prev + (full - prev) * 0.05);
-      }
+    // Timer queries cannot nest: while profiling, the profiler's segments time the frame.
+    prof.poll();
+    // Benchmark (manual profiling): debug.measure() renders; the live loop stays out of its way.
+    if (prof.manual) return;
+    if (prof.active) {
+      for (const ms of prof.takeGpu()) learnGpu(ms);
+    } else {
+      const gpuMs = timer.poll();
+      if (gpuMs !== null) learnGpu(gpuMs);
     }
     if (quality.frame(interval, th.run !== null)) applyQuality();
-    timer.begin();
+    const profiling = prof.active && !prof.manual;
+    if (profiling) prof.beginFrame();
+    else timer.begin();
     resize();
     if (!paused) update(dt);
     syncAudio();
     text.flush(textPpu());
     post.setTime(time);
     render();
-    timer.end();
+    if (profiling) prof.endFrame(performance.now() - t0, interval * 1000);
+    else timer.end();
     ui?.afterRender();
   };
   function startFrames(): void {
@@ -1225,6 +1298,49 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         render();
         // same task as the draw: the drawing buffer is still intact
         return canvas.toDataURL(type, q);
+      },
+      measure(frames) {
+        if (!prof.active) throw new Error('debug.measure: start the profiler first (debug.profile(true))');
+        resize();
+        prof.poll(); // free room for this batch (the live loop may be paused and not polling)
+        let n = 0;
+        // Up to the profiler's room: the rest of the batch waits for results to arrive.
+        while (n < frames && prof.room) {
+          const t0 = performance.now();
+          prof.beginFrame();
+          text.flush(textPpu());
+          post.setTime(time);
+          render();
+          const cpuMs = performance.now() - t0;
+          if (prof.timed) {
+            prof.endFrame(cpuMs, 0);
+            // Hand the frame's commands to the GPU now, as a presented frame would be: without it a
+            // batch of draw-call-heavy frames piles up in one task and times inflate.
+            gfx.gl.flush();
+          } else {
+            // No timer queries (Firefox, some drivers): wait for the GPU and take the wall time.
+            gfx.gl.finish();
+            prof.endFrame(cpuMs, 0, performance.now() - t0);
+          }
+          n++;
+        }
+        return n;
+      },
+      profile(on, opts) {
+        prof.poll();
+        if (on !== undefined) prof.enable(on, opts);
+        const g = glstats;
+        return {
+          profiling: prof.active,
+          timer: prof.timed,
+          inFlight: prof.inFlight,
+          frames: prof.report(),
+          memory: {
+            gl: g ? { textures: g.textures, renderbuffers: g.renderbuffers, buffers: g.buffers, total: g.textures + g.renderbuffers + g.buffers } : null,
+            targets: gfx.stats(),
+          },
+          startup: { ...startup },
+        };
       },
       state() {
         const r = th.run;

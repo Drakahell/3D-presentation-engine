@@ -232,6 +232,8 @@ export class TransitionHost {
     a: SceneHost,
     b: SceneHost,
   ): void {
+    // Popped in the finally below; a throwing prepare leaves it to the next frame's reset.
+    this.gfx.profiler.push(`transition:${def.id}`);
     const needs = def.needs ?? [];
     const mips = needs.includes('mips');
     const linear = needs.includes('linear');
@@ -256,6 +258,7 @@ export class TransitionHost {
         handoff: this.reader,
       });
     } finally {
+      this.gfx.profiler.pop();
       this.sides = null;
       this.cache.clear();
     }

@@ -139,8 +139,8 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
   const placeholder = identityLut();
 
   // Passes are shared by every chain; each render sets all their uniforms.
-  const down = gfx.pass(bloomDownFrag, { tSrc: null, uFirst: 0, uThreshold: 1, uKnee: 0.5 });
-  const up = gfx.pass(bloomUpFrag, { tSrc: null, uWeight: 1 }, { blend: 'add' });
+  const down = gfx.pass(bloomDownFrag, { tSrc: null, uFirst: 0, uThreshold: 1, uKnee: 0.5 }, { label: 'bloom.down' });
+  const up = gfx.pass(bloomUpFrag, { tSrc: null, uWeight: 1 }, { blend: 'add', label: 'bloom.up' });
   const comp = gfx.pass(compositeFrag, {
     tSrc: null,
     tBloom: null,
@@ -162,7 +162,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
     uGrain: new Vector2(0, 1),
     uScale: 1,
     uFade: new Vector4(),
-  });
+  }, { label: 'composite' });
   const cu = comp.uniforms;
   let time = 0;
   const halationColor = colorCache();
@@ -246,9 +246,11 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
               merge(params, typeof p === 'string' ? preset(p) : p);
             },
             render(out, src = input) {
+              gfx.profiler.push('post');
               const useBloom = params.bloom.strength > 0 || params.halation.amount > 0;
               if (useBloom) bloom(levels, src, params);
               composite(src, levels[0]!, out, params);
+              gfx.profiler.pop();
             },
             dispose() {
               if (!live.delete(chain)) return;

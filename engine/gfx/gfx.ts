@@ -42,6 +42,8 @@ import {
   type Texture,
   type TextureDataType,
 } from 'three';
+import type { GlStats } from './glstats';
+import { Profiler } from './profiler';
 import copyFrag from './shaders/copy.glsl';
 import presentFrag from './shaders/present.glsl';
 
@@ -85,6 +87,8 @@ export interface TargetOptions {
 
 export interface PassOptions {
   blend?: 'none' | 'add' | 'alpha';
+  /** Section name in the frame profiler (default 'pass'). */
+  label?: string;
   defines?: Record<string, string | number>;
 }
 
@@ -98,11 +102,17 @@ export interface DrawOptions {
   /** Clear colour and depth first (default true). */
   clear?: boolean;
   color?: Rgba;
+  /** Section name in the frame profiler (default 'draw'). */
+  label?: string;
 }
 
 export interface Gfx {
   readonly renderer: WebGLRenderer;
   readonly gl: WebGL2RenderingContext;
+  /** Frame profiler (off unless a debug tool turns it on); sections via push/pop or section(). */
+  readonly profiler: Profiler;
+  /** Live GL allocation and draw counters, when installed (debug and dev builds), else null. */
+  readonly glstats: GlStats | null;
   /** Render size in pixels (canvas x render scale): what scenes and resizable targets use. */
   readonly size: Readonly<Vector2>;
   /** Canvas drawing-buffer size in pixels. */
@@ -182,13 +192,14 @@ function extensions(gl: WebGL2RenderingContext): void {
   gl.getExtension('OES_texture_float_linear');
 }
 
-export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext): Gfx {
+export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, glstats: GlStats | null = null): Gfx {
   extensions(gl);
 
   const renderer = new WebGLRenderer({ canvas, context: gl, antialias: false, alpha: false });
   renderer.autoClear = false;
   renderer.setPixelRatio(1); // the drawing buffer is sized in pixels by the deck
   renderer.outputColorSpace = LinearSRGBColorSpace; // no implicit encode
+  const profiler = new Profiler(gl, renderer, glstats);
 
   // One triangle covering the screen: no diagonal seam, fewer fragments than a quad.
   const triangle = new BufferGeometry();
@@ -234,6 +245,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       uniforms[k] = v !== null && typeof v === 'object' && 'value' in v ? (v as IUniform) : { value: v };
     }
     const blend = options.blend ?? 'none';
+    const label = options.label ?? 'pass';
     const material = new RawShaderMaterial({
       glslVersion: GLSL3,
       vertexShader: VERT,
@@ -255,8 +267,10 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       uniforms,
       render(target = null) {
         (uniforms.uRes!.value as Vector2).set(target ? target.width : canvasSize.x, target ? target.height : canvasSize.y);
+        profiler.push(label);
         renderer.setRenderTarget(target);
         renderer.render(scene, passCamera);
+        profiler.pop();
       },
       dispose() {
         material.dispose();
@@ -267,14 +281,16 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
     return p;
   }
 
-  const copyPass = pass(copyFrag, { tSrc: null });
-  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0, uSharpen: 0 });
+  const copyPass = pass(copyFrag, { tSrc: null }, { label: 'copy' });
+  const presentPass = pass(presentFrag, { tSrc: null, uBlack: 0, uSharpen: 0 }, { label: 'present' });
 
   const isTarget = (x: RenderTarget | Texture): x is RenderTarget => (x as RenderTarget).isWebGLRenderTarget === true;
 
   const api: Gfx = {
     renderer,
     gl,
+    profiler,
+    glstats,
     size,
     canvasSize,
     get scale() {
@@ -298,6 +314,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
     },
     restore() {
       extensions(gl);
+      profiler.restore();
     },
     target: (o) => makeTarget(o, null),
     free(t) {
@@ -309,13 +326,15 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext)
       copyPass.uniforms.tSrc!.value = isTarget(src) ? src.texture : src;
       copyPass.render(dst);
     },
-    draw(scene, camera, target, { clear = true, color = [0, 0, 0, 1] } = {}) {
+    draw(scene, camera, target, { clear = true, color = [0, 0, 0, 1], label = 'draw' } = {}) {
+      profiler.push(label);
       renderer.setRenderTarget(target);
       if (clear) {
         renderer.setClearColor(clearColor.setRGB(color[0], color[1], color[2]), color[3]);
         renderer.clear(true, true, false);
       }
       renderer.render(scene, camera);
+      profiler.pop();
     },
     clear(target, color = [0, 0, 0, 1]) {
       renderer.setRenderTarget(target);

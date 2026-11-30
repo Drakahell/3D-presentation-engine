@@ -1,0 +1,2795 @@
+{
+ "deck": "bench",
+ "date": "2026-11-30T16:39:51.852Z",
+ "commit": "6e36cc6",
+ "dirty": true,
+ "machine": {
+  "id": "nvidia-geforce-rtx-5060-direct3d11",
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 (0x00002D05) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+  "software": false
+ },
+ "size": [
+  1920,
+  1080
+ ],
+ "tier": 0,
+ "rounds": 3,
+ "seconds": 3,
+ "timerResolutionMs": 0.1,
+ "loadMs": 1706,
+ "startup": {
+  "readyMs": 1472.1000000005588,
+  "warmMs": 1247.2000000001863,
+  "programs": 18,
+  "compileMs": 3.400000002235174,
+  "maxCompileMs": 0.5
+ },
+ "rows": [
+  {
+   "address": "instances/1",
+   "frames": 300,
+   "gpu": {
+    "median": 0.520256,
+    "p95": 0.72384,
+    "mean": 0.54937984
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.7000000001862645,
+    "p95": 0.8999999994412065,
+    "mean": 0.694666666649282
+   },
+   "bound": "cpu",
+   "calls": 16,
+   "triangles": 120072,
+   "points": 0,
+   "instances": 10043,
+   "memory": {
+    "gl": {
+     "textures": 98424276,
+     "renderbuffers": 99532800,
+     "buffers": 42976580,
+     "total": 240933656
+    },
+    "targets": 326477152,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 300,
+     "gpu": 0.520256,
+     "cpu": 0.7000000001862645
+    },
+    {
+     "frames": 300,
+     "gpu": 0.5228800000000001,
+     "cpu": 0.7000000001862645
+    },
+    {
+     "frames": 300,
+     "gpu": 0.5267839999999999,
+     "cpu": 0.7000000001862645
+    }
+   ],
+   "spread": 0.012547668839955506,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000013333333333333316,
+     "totalMs": 0.000013333333333333316,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:instances",
+     "depth": 0,
+     "selfMs": 0.00019786666666666642,
+     "totalMs": 0.5240636800000024,
+     "calls": 15,
+     "triangles": 120071,
+     "points": 0,
+     "instances": 10042
+    },
+    {
+     "path": "scene:instances > world",
+     "depth": 1,
+     "selfMs": 0.32654656000000015,
+     "totalMs": 0.32654656000000015,
+     "calls": 1,
+     "triangles": 120000,
+     "points": 0,
+     "instances": 10000
+    },
+    {
+     "path": "scene:instances > copy",
+     "depth": 1,
+     "selfMs": 0.035107519999999975,
+     "totalMs": 0.035107519999999975,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > post",
+     "depth": 1,
+     "selfMs": 0.00024149333333333333,
+     "totalMs": 0.16131221333333337,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:instances > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04856053333333332,
+     "totalMs": 0.04856053333333332,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:instances > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.028063573333333345,
+     "totalMs": 0.028063573333333345,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:instances > post > composite",
+     "depth": 2,
+     "selfMs": 0.08444661333333338,
+     "totalMs": 0.08444661333333338,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > text",
+     "depth": 1,
+     "selfMs": 0.0008995199999999998,
+     "totalMs": 0.0008995199999999998,
+     "calls": 1,
+     "triangles": 58,
+     "points": 0,
+     "instances": 29
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.02530282666666662,
+     "totalMs": 0.02530282666666662,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "instances/2",
+   "frames": 300,
+   "gpu": {
+    "median": 1.020864,
+    "p95": 1.262048,
+    "mean": 1.051225386666667
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.7000000001862645,
+    "p95": 0.900000000372529,
+    "mean": 0.69433333334513
+   },
+   "bound": "gpu",
+   "calls": 16,
+   "triangles": 1200074,
+   "points": 0,
+   "instances": 100044,
+   "memory": {
+    "gl": {
+     "textures": 98424276,
+     "renderbuffers": 99532800,
+     "buffers": 42976580,
+     "total": 240933656
+    },
+    "targets": 326477152,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 300,
+     "gpu": 1.020864,
+     "cpu": 0.7000000001862645
+    },
+    {
+     "frames": 300,
+     "gpu": 1.034912,
+     "cpu": 0.7000000001862645
+    },
+    {
+     "frames": 300,
+     "gpu": 1.0335359999999998,
+     "cpu": 0.6000000005587935
+    }
+   ],
+   "spread": 0.013760892733997832,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000009066666666666654,
+     "totalMs": 0.000009066666666666654,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:instances",
+     "depth": 0,
+     "selfMs": 0.0009808000000000004,
+     "totalMs": 1.0269570133333346,
+     "calls": 15,
+     "triangles": 1200073,
+     "points": 0,
+     "instances": 100043
+    },
+    {
+     "path": "scene:instances > world",
+     "depth": 1,
+     "selfMs": 0.82498592,
+     "totalMs": 0.82498592,
+     "calls": 1,
+     "triangles": 1200000,
+     "points": 0,
+     "instances": 100000
+    },
+    {
+     "path": "scene:instances > copy",
+     "depth": 1,
+     "selfMs": 0.03571594666666669,
+     "totalMs": 0.03571594666666669,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > post",
+     "depth": 1,
+     "selfMs": 0.00014773333333333334,
+     "totalMs": 0.1639062399999996,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:instances > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.047656319999999974,
+     "totalMs": 0.047656319999999974,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:instances > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.028461226666666648,
+     "totalMs": 0.028461226666666648,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:instances > post > composite",
+     "depth": 2,
+     "selfMs": 0.08764095999999992,
+     "totalMs": 0.08764095999999992,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > text",
+     "depth": 1,
+     "selfMs": 0.001368106666666666,
+     "totalMs": 0.001368106666666666,
+     "calls": 1,
+     "triangles": 60,
+     "points": 0,
+     "instances": 30
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.02425930666666662,
+     "totalMs": 0.02425930666666662,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "instances/3",
+   "frames": 80,
+   "gpu": {
+    "median": 9.782912,
+    "p95": 11.194751999999998,
+    "mean": 9.830206799999997
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 13.300000000745058,
+    "p95": 15.200000000186265,
+    "mean": 13.50250000001397
+   },
+   "bound": "cpu",
+   "calls": 10015,
+   "triangles": 120082,
+   "points": 0,
+   "instances": 10048,
+   "memory": {
+    "gl": {
+     "textures": 131601876,
+     "renderbuffers": 99532800,
+     "buffers": 42976580,
+     "total": 274111256
+    },
+    "targets": 326477152,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 80,
+     "gpu": 9.881311999999998,
+     "cpu": 13.299999999813735
+    },
+    {
+     "frames": 80,
+     "gpu": 9.925023999999995,
+     "cpu": 13.200000000186265
+    },
+    {
+     "frames": 80,
+     "gpu": 9.782912,
+     "cpu": 13.300000000745058
+    }
+   ],
+   "spread": 0.014526554056705665,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000008000000000000001,
+     "totalMs": 0.000008000000000000001,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:instances",
+     "depth": 0,
+     "selfMs": 0.004251199999999992,
+     "totalMs": 9.805901200000005,
+     "calls": 10014,
+     "triangles": 120081,
+     "points": 0,
+     "instances": 10047
+    },
+    {
+     "path": "scene:instances > world",
+     "depth": 1,
+     "selfMs": 9.600325999999997,
+     "totalMs": 9.600325999999997,
+     "calls": 10000,
+     "triangles": 120000,
+     "points": 0,
+     "instances": 10000
+    },
+    {
+     "path": "scene:instances > copy",
+     "depth": 1,
+     "selfMs": 0.038918399999999985,
+     "totalMs": 0.038918399999999985,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > post",
+     "depth": 1,
+     "selfMs": 0.0000919999999999999,
+     "totalMs": 0.1616723999999998,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:instances > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.047833600000000004,
+     "totalMs": 0.047833600000000004,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:instances > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.028466399999999992,
+     "totalMs": 0.028466399999999992,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:instances > post > composite",
+     "depth": 2,
+     "selfMs": 0.08528040000000005,
+     "totalMs": 0.08528040000000005,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > text",
+     "depth": 1,
+     "selfMs": 0.0007332,
+     "totalMs": 0.0007332,
+     "calls": 1,
+     "triangles": 68,
+     "points": 0,
+     "instances": 34
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.024297599999999996,
+     "totalMs": 0.024297599999999996,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "particles/1",
+   "frames": 300,
+   "gpu": {
+    "median": 0.5816640000000001,
+    "p95": 0.737984,
+    "mean": 0.59697728
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.09999999962747097,
+    "p95": 0.20000000018626451,
+    "mean": 0.08766666665983697
+   },
+   "bound": "gpu",
+   "calls": 16,
+   "triangles": 94,
+   "points": 50000,
+   "instances": 55,
+   "memory": {
+    "gl": {
+     "textures": 145425156,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 387467336
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 300,
+     "gpu": 0.5816640000000001,
+     "cpu": 0.09999999962747097
+    },
+    {
+     "frames": 300,
+     "gpu": 0.59248,
+     "cpu": 0.09999999962747097
+    },
+    {
+     "frames": 300,
+     "gpu": 0.59824,
+     "cpu": 0.09999999962747097
+    }
+   ],
+   "spread": 0.028497551851240477,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.00003445333333333339,
+     "totalMs": 0.00003445333333333339,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:particles",
+     "depth": 0,
+     "selfMs": 0.0002945066666666665,
+     "totalMs": 0.5691558400000034,
+     "calls": 15,
+     "triangles": 93,
+     "points": 50000,
+     "instances": 54
+    },
+    {
+     "path": "scene:particles > world",
+     "depth": 1,
+     "selfMs": 0.38264074666666675,
+     "totalMs": 0.38264074666666675,
+     "calls": 1,
+     "triangles": 0,
+     "points": 50000,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > copy",
+     "depth": 1,
+     "selfMs": 0.03887701333333333,
+     "totalMs": 0.03887701333333333,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > post",
+     "depth": 1,
+     "selfMs": 0.0004167466666666668,
+     "totalMs": 0.14587477333333315,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:particles > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04639914666666666,
+     "totalMs": 0.04639914666666666,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:particles > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.02724320000000003,
+     "totalMs": 0.02724320000000003,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:particles > post > composite",
+     "depth": 2,
+     "selfMs": 0.07181568000000006,
+     "totalMs": 0.07181568000000006,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > text",
+     "depth": 1,
+     "selfMs": 0.0014688000000000001,
+     "totalMs": 0.0014688000000000001,
+     "calls": 1,
+     "triangles": 80,
+     "points": 0,
+     "instances": 40
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.027786986666666652,
+     "totalMs": 0.027786986666666652,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "particles/2",
+   "frames": 256,
+   "gpu": {
+    "median": 4.8769599999999995,
+    "p95": 5.62384,
+    "mean": 5.003683249999997
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.10000000055879354,
+    "p95": 0.2999999998137355,
+    "mean": 0.12460937500509317
+   },
+   "bound": "gpu",
+   "calls": 16,
+   "triangles": 96,
+   "points": 1000000,
+   "instances": 56,
+   "memory": {
+    "gl": {
+     "textures": 178602756,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 420644936
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 258,
+     "gpu": 4.897792,
+     "cpu": 0.10000000055879354
+    },
+    {
+     "frames": 256,
+     "gpu": 4.8769599999999995,
+     "cpu": 0.10000000055879354
+    },
+    {
+     "frames": 258,
+     "gpu": 4.919552,
+     "cpu": 0.10000000055879354
+    }
+   ],
+   "spread": 0.00873330927463023,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000013624999999999975,
+     "totalMs": 0.000013624999999999975,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:particles",
+     "depth": 0,
+     "selfMs": 0.00017237500000000006,
+     "totalMs": 4.976890249999994,
+     "calls": 15,
+     "triangles": 95,
+     "points": 1000000,
+     "instances": 55
+    },
+    {
+     "path": "scene:particles > world",
+     "depth": 1,
+     "selfMs": 4.786465250000002,
+     "totalMs": 4.786465250000002,
+     "calls": 1,
+     "triangles": 0,
+     "points": 1000000,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > copy",
+     "depth": 1,
+     "selfMs": 0.04892737499999997,
+     "totalMs": 0.04892737499999997,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > post",
+     "depth": 1,
+     "selfMs": 0.0001506250000000001,
+     "totalMs": 0.1399862499999998,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:particles > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.048829625,
+     "totalMs": 0.048829625,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:particles > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.027450625000000013,
+     "totalMs": 0.027450625000000013,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:particles > post > composite",
+     "depth": 2,
+     "selfMs": 0.06355537500000004,
+     "totalMs": 0.06355537500000004,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > text",
+     "depth": 1,
+     "selfMs": 0.0013390000000000003,
+     "totalMs": 0.0013390000000000003,
+     "calls": 1,
+     "triangles": 82,
+     "points": 0,
+     "instances": 41
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.026779375,
+     "totalMs": 0.026779375,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "space/1",
+   "frames": 303,
+   "gpu": {
+    "median": 3.391456000000001,
+    "p95": 3.8026880000000003,
+    "mean": 3.4709732541254126
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.09999999962747097,
+    "p95": 0.20000000018626451,
+    "mean": 0.11452145214275558
+   },
+   "bound": "gpu",
+   "calls": 19,
+   "triangles": 8560138,
+   "points": 300000,
+   "instances": 170077,
+   "memory": {
+    "gl": {
+     "textures": 145425156,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 387467336
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 303,
+     "gpu": 3.391456000000001,
+     "cpu": 0.09999999962747097
+    },
+    {
+     "frames": 301,
+     "gpu": 3.3974720000000005,
+     "cpu": 0.10000000055879354
+    },
+    {
+     "frames": 300,
+     "gpu": 3.4160319999999995,
+     "cpu": 0.10000000055879354
+    }
+   ],
+   "spread": 0.0072464451846046,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000009716171617161701,
+     "totalMs": 0.000009716171617161701,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:space",
+     "depth": 0,
+     "selfMs": 0.00018587458745874586,
+     "totalMs": 3.4452457821782105,
+     "calls": 18,
+     "triangles": 8560137,
+     "points": 300000,
+     "instances": 170076
+    },
+    {
+     "path": "scene:space > world",
+     "depth": 1,
+     "selfMs": 3.276464369636961,
+     "totalMs": 3.276464369636961,
+     "calls": 4,
+     "triangles": 8560000,
+     "points": 300000,
+     "instances": 170001
+    },
+    {
+     "path": "scene:space > copy",
+     "depth": 1,
+     "selfMs": 0.03527815181518154,
+     "totalMs": 0.03527815181518154,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > post",
+     "depth": 1,
+     "selfMs": 0.00014521452145214536,
+     "totalMs": 0.13163046864686434,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:space > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.041999419141914164,
+     "totalMs": 0.041999419141914164,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:space > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.02717718811881191,
+     "totalMs": 0.02717718811881191,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:space > post > composite",
+     "depth": 2,
+     "selfMs": 0.06230864686468656,
+     "totalMs": 0.06230864686468656,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > text",
+     "depth": 1,
+     "selfMs": 0.0016869174917491729,
+     "totalMs": 0.0016869174917491729,
+     "calls": 1,
+     "triangles": 124,
+     "points": 0,
+     "instances": 62
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.02571775577557756,
+     "totalMs": 0.02571775577557756,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "space/2",
+   "frames": 300,
+   "gpu": {
+    "median": 3.056064000000001,
+    "p95": 3.3986240000000003,
+    "mean": 3.124640853333333
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.09999999962747097,
+    "p95": 0.20000000018626451,
+    "mean": 0.11100000002110998
+   },
+   "bound": "gpu",
+   "calls": 19,
+   "triangles": 8560138,
+   "points": 300000,
+   "instances": 170077,
+   "memory": {
+    "gl": {
+     "textures": 178602756,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 420644936
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 300,
+     "gpu": 3.075424,
+     "cpu": 0.09999999962747097
+    },
+    {
+     "frames": 300,
+     "gpu": 3.056064000000001,
+     "cpu": 0.09999999962747097
+    },
+    {
+     "frames": 301,
+     "gpu": 3.077376,
+     "cpu": 0.09999999962747097
+    }
+   ],
+   "spread": 0.0069736759439589235,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.00019562666666666606,
+     "totalMs": 0.00019562666666666606,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:space",
+     "depth": 0,
+     "selfMs": 0.00017728000000000004,
+     "totalMs": 3.099726293333329,
+     "calls": 18,
+     "triangles": 8560137,
+     "points": 300000,
+     "instances": 170076
+    },
+    {
+     "path": "scene:space > world",
+     "depth": 1,
+     "selfMs": 2.928976426666666,
+     "totalMs": 2.928976426666666,
+     "calls": 4,
+     "triangles": 8560000,
+     "points": 300000,
+     "instances": 170001
+    },
+    {
+     "path": "scene:space > copy",
+     "depth": 1,
+     "selfMs": 0.034913920000000015,
+     "totalMs": 0.034913920000000015,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > post",
+     "depth": 1,
+     "selfMs": 0.0001432533333333334,
+     "totalMs": 0.13392863999999977,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:space > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.041649813333333355,
+     "totalMs": 0.041649813333333355,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:space > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.026887680000000042,
+     "totalMs": 0.026887680000000042,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:space > post > composite",
+     "depth": 2,
+     "selfMs": 0.06524789333333336,
+     "totalMs": 0.06524789333333336,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > text",
+     "depth": 1,
+     "selfMs": 0.0017300266666666667,
+     "totalMs": 0.0017300266666666667,
+     "calls": 1,
+     "triangles": 124,
+     "points": 0,
+     "instances": 62
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.024718933333333314,
+     "totalMs": 0.024718933333333314,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "lights/1",
+   "frames": 302,
+   "gpu": {
+    "median": 1.5730880000000003,
+    "p95": 1.9832640000000004,
+    "mean": 1.6507650331125836
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.10000000055879354,
+    "p95": 0.20000000018626451,
+    "mean": 0.12417218543663128
+   },
+   "bound": "gpu",
+   "calls": 18,
+   "triangles": 4096180,
+   "points": 0,
+   "instances": 4097,
+   "memory": {
+    "gl": {
+     "textures": 145425156,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 387467336
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 302,
+     "gpu": 1.5730880000000003,
+     "cpu": 0.10000000055879354
+    },
+    {
+     "frames": 301,
+     "gpu": 1.5805120000000001,
+     "cpu": 0.10000000055879354
+    },
+    {
+     "frames": 300,
+     "gpu": 1.5801920000000003,
+     "cpu": 0.10000000055879354
+    }
+   ],
+   "spread": 0.004719379971114046,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000009960264900662235,
+     "totalMs": 0.000009960264900662235,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:lights",
+     "depth": 0,
+     "selfMs": 0.000043125827814569576,
+     "totalMs": 1.6241614834437057,
+     "calls": 17,
+     "triangles": 4096179,
+     "points": 0,
+     "instances": 4096
+    },
+    {
+     "path": "scene:lights > world",
+     "depth": 1,
+     "selfMs": 1.441477509933774,
+     "totalMs": 1.441477509933774,
+     "calls": 3,
+     "triangles": 4096002,
+     "points": 0,
+     "instances": 4001
+    },
+    {
+     "path": "scene:lights > copy",
+     "depth": 1,
+     "selfMs": 0.04227019867549671,
+     "totalMs": 0.04227019867549671,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > post",
+     "depth": 1,
+     "selfMs": 0.0000754437086092718,
+     "totalMs": 0.1387102516556287,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:lights > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04464826490066225,
+     "totalMs": 0.04464826490066225,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:lights > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.027896052980132407,
+     "totalMs": 0.027896052980132407,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:lights > post > composite",
+     "depth": 2,
+     "selfMs": 0.06609049006622508,
+     "totalMs": 0.06609049006622508,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > text",
+     "depth": 1,
+     "selfMs": 0.001660397350993378,
+     "totalMs": 0.001660397350993378,
+     "calls": 1,
+     "triangles": 164,
+     "points": 0,
+     "instances": 82
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.026593589403973522,
+     "totalMs": 0.026593589403973522,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "glass/1",
+   "frames": 30,
+   "gpu": {
+    "median": 32.768863999999986,
+    "p95": 34.68032,
+    "mean": 33.017138133333326
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 33.200000000186265,
+    "p95": 35.09999999962747,
+    "mean": 33.38333333336438
+   },
+   "bound": "cpu",
+   "calls": 4015,
+   "triangles": 8116,
+   "points": 0,
+   "instances": 4065,
+   "memory": {
+    "gl": {
+     "textures": 145425156,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 387467336
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 30,
+     "gpu": 32.768863999999986,
+     "cpu": 33.200000000186265
+    },
+    {
+     "frames": 30,
+     "gpu": 32.83161599999998,
+     "cpu": 33.200000000186265
+    },
+    {
+     "frames": 30,
+     "gpu": 33.057727999999976,
+     "cpu": 33.5
+    }
+   ],
+   "spread": 0.008815197255540808,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000008533333333333334,
+     "totalMs": 0.000008533333333333334,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:glass",
+     "depth": 0,
+     "selfMs": 0.00004586666666666666,
+     "totalMs": 32.992768000000005,
+     "calls": 4014,
+     "triangles": 8115,
+     "points": 0,
+     "instances": 4064
+    },
+    {
+     "path": "scene:glass > world",
+     "depth": 1,
+     "selfMs": 32.7962592,
+     "totalMs": 32.7962592,
+     "calls": 4000,
+     "triangles": 8000,
+     "points": 0,
+     "instances": 4000
+    },
+    {
+     "path": "scene:glass > copy",
+     "depth": 1,
+     "selfMs": 0.03505493333333334,
+     "totalMs": 0.03505493333333334,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > post",
+     "depth": 1,
+     "selfMs": 0.00004053333333333333,
+     "totalMs": 0.16033279999999997,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:glass > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.047598933333333336,
+     "totalMs": 0.047598933333333336,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:glass > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.028476800000000014,
+     "totalMs": 0.028476800000000014,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:glass > post > composite",
+     "depth": 2,
+     "selfMs": 0.08421653333333334,
+     "totalMs": 0.08421653333333334,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > text",
+     "depth": 1,
+     "selfMs": 0.0010752,
+     "totalMs": 0.0010752,
+     "calls": 1,
+     "triangles": 102,
+     "points": 0,
+     "instances": 51
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.0243616,
+     "totalMs": 0.0243616,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "text3d/1",
+   "frames": 300,
+   "gpu": {
+    "median": 0.423296,
+    "p95": 1.3791040000000003,
+    "mean": 0.5360165333333333
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.599999999627471,
+    "p95": 0.8000000007450581,
+    "mean": 0.5970000000204891
+   },
+   "bound": "cpu",
+   "calls": 215,
+   "triangles": 3698,
+   "points": 0,
+   "instances": 1856,
+   "memory": {
+    "gl": {
+     "textures": 178602756,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 420644936
+    },
+    "targets": 326477152,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 300,
+     "gpu": 0.424992,
+     "cpu": 0.599999999627471
+    },
+    {
+     "frames": 300,
+     "gpu": 0.423296,
+     "cpu": 0.599999999627471
+    },
+    {
+     "frames": 300,
+     "gpu": 0.427296,
+     "cpu": 0.599999999627471
+    }
+   ],
+   "spread": 0.009449652252797147,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000022613333333333312,
+     "totalMs": 0.000022613333333333312,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:text3d",
+     "depth": 0,
+     "selfMs": 0.0004539733333333342,
+     "totalMs": 0.5123107200000029,
+     "calls": 214,
+     "triangles": 3697,
+     "points": 0,
+     "instances": 1855
+    },
+    {
+     "path": "scene:text3d > world",
+     "depth": 1,
+     "selfMs": 0.3104738133333334,
+     "totalMs": 0.3104738133333334,
+     "calls": 200,
+     "triangles": 3600,
+     "points": 0,
+     "instances": 1800
+    },
+    {
+     "path": "scene:text3d > copy",
+     "depth": 1,
+     "selfMs": 0.03490890666666663,
+     "totalMs": 0.03490890666666663,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:text3d > post",
+     "depth": 1,
+     "selfMs": 0.00018378666666666644,
+     "totalMs": 0.16529759999999968,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:text3d > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04974719999999997,
+     "totalMs": 0.04974719999999997,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:text3d > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.029864426666666652,
+     "totalMs": 0.029864426666666652,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:text3d > post > composite",
+     "depth": 2,
+     "selfMs": 0.08550218666666662,
+     "totalMs": 0.08550218666666662,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:text3d > text",
+     "depth": 1,
+     "selfMs": 0.001176426666666667,
+     "totalMs": 0.001176426666666667,
+     "calls": 1,
+     "triangles": 84,
+     "points": 0,
+     "instances": 42
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.023683199999999974,
+     "totalMs": 0.023683199999999974,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "instances>particles@0.5",
+   "frames": 80,
+   "gpu": {
+    "median": 10.593055999999995,
+    "p95": 11.850559999999993,
+    "mean": 10.541181999999996
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 13.5,
+    "p95": 14.899999999441206,
+    "mean": 13.581250000023283
+   },
+   "bound": "cpu",
+   "calls": 10031,
+   "triangles": 120176,
+   "points": 50000,
+   "instances": 10103,
+   "memory": {
+    "gl": {
+     "textures": 178602756,
+     "renderbuffers": 199065600,
+     "buffers": 42976580,
+     "total": 420644936
+    },
+    "targets": 326477152,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 80,
+     "gpu": 10.805951999999994,
+     "cpu": 13.5
+    },
+    {
+     "frames": 80,
+     "gpu": 10.593055999999995,
+     "cpu": 13.5
+    },
+    {
+     "frames": 80,
+     "gpu": 10.654719999999992,
+     "cpu": 13.400000000372529
+    }
+   ],
+   "spread": 0.020097694187588555,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000047199999999999955,
+     "totalMs": 0.000047199999999999955,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:instances",
+     "depth": 0,
+     "selfMs": 0.000024799999999999996,
+     "totalMs": 9.848511999999996,
+     "calls": 10014,
+     "triangles": 120081,
+     "points": 0,
+     "instances": 10047
+    },
+    {
+     "path": "scene:instances > world",
+     "depth": 1,
+     "selfMs": 9.614106399999999,
+     "totalMs": 9.614106399999999,
+     "calls": 10000,
+     "triangles": 120000,
+     "points": 0,
+     "instances": 10000
+    },
+    {
+     "path": "scene:instances > copy",
+     "depth": 1,
+     "selfMs": 0.0361936,
+     "totalMs": 0.0361936,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > post",
+     "depth": 1,
+     "selfMs": 0.0025380000000000016,
+     "totalMs": 0.19743479999999983,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:instances > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.07847279999999998,
+     "totalMs": 0.07847279999999998,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:instances > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.02961600000000001,
+     "totalMs": 0.02961600000000001,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:instances > post > composite",
+     "depth": 2,
+     "selfMs": 0.08680800000000005,
+     "totalMs": 0.08680800000000005,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:instances > text",
+     "depth": 1,
+     "selfMs": 0.0007523999999999999,
+     "totalMs": 0.0007523999999999999,
+     "calls": 1,
+     "triangles": 68,
+     "points": 0,
+     "instances": 34
+    },
+    {
+     "path": "scene:particles",
+     "depth": 0,
+     "selfMs": 0.00008719999999999996,
+     "totalMs": 0.5969087999999994,
+     "calls": 15,
+     "triangles": 93,
+     "points": 50000,
+     "instances": 54
+    },
+    {
+     "path": "scene:particles > world",
+     "depth": 1,
+     "selfMs": 0.3884491999999999,
+     "totalMs": 0.3884491999999999,
+     "calls": 1,
+     "triangles": 0,
+     "points": 50000,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > copy",
+     "depth": 1,
+     "selfMs": 0.040825599999999976,
+     "totalMs": 0.040825599999999976,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > post",
+     "depth": 1,
+     "selfMs": 0.0001716000000000003,
+     "totalMs": 0.1658399999999999,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:particles > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.049918400000000016,
+     "totalMs": 0.049918400000000016,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:particles > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.029139200000000004,
+     "totalMs": 0.029139200000000004,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:particles > post > composite",
+     "depth": 2,
+     "selfMs": 0.08661080000000003,
+     "totalMs": 0.08661080000000003,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > text",
+     "depth": 1,
+     "selfMs": 0.0017068000000000003,
+     "totalMs": 0.0017068000000000003,
+     "calls": 1,
+     "triangles": 80,
+     "points": 0,
+     "instances": 40
+    },
+    {
+     "path": "transition:fade",
+     "depth": 0,
+     "selfMs": 0.000006800000000000001,
+     "totalMs": 0.06304399999999996,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "transition:fade > pass",
+     "depth": 1,
+     "selfMs": 0.06303719999999996,
+     "totalMs": 0.06303719999999996,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.03266999999999999,
+     "totalMs": 0.03266999999999999,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "particles>space@0.5",
+   "frames": 169,
+   "gpu": {
+    "median": 8.901248000000002,
+    "p95": 9.458463999999996,
+    "mean": 8.946719053254435
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.20000000018626451,
+    "p95": 0.30000000074505806,
+    "mean": 0.2171597632871577
+   },
+   "bound": "gpu",
+   "calls": 35,
+   "triangles": 8560234,
+   "points": 1300000,
+   "instances": 170133,
+   "memory": {
+    "gl": {
+     "textures": 225603636,
+     "renderbuffers": 298598400,
+     "buffers": 42976580,
+     "total": 567178616
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 169,
+     "gpu": 8.901248000000002,
+     "cpu": 0.20000000018626451
+    },
+    {
+     "frames": 170,
+     "gpu": 8.926911999999994,
+     "cpu": 0.20000000018626451
+    },
+    {
+     "frames": 169,
+     "gpu": 8.912735999999995,
+     "cpu": 0.20000000018626451
+    }
+   ],
+   "spread": 0.0028831912109394953,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.0000166627218934911,
+     "totalMs": 0.0000166627218934911,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:particles",
+     "depth": 0,
+     "selfMs": 0.0001355739644970416,
+     "totalMs": 5.063262863905322,
+     "calls": 15,
+     "triangles": 95,
+     "points": 1000000,
+     "instances": 55
+    },
+    {
+     "path": "scene:particles > world",
+     "depth": 1,
+     "selfMs": 4.8614140591715955,
+     "totalMs": 4.8614140591715955,
+     "calls": 1,
+     "triangles": 0,
+     "points": 1000000,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > copy",
+     "depth": 1,
+     "selfMs": 0.045270721893491114,
+     "totalMs": 0.045270721893491114,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > post",
+     "depth": 1,
+     "selfMs": 0.00021453254437869842,
+     "totalMs": 0.15456624852070996,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:particles > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04993931360946746,
+     "totalMs": 0.04993931360946746,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:particles > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.02971512426035504,
+     "totalMs": 0.02971512426035504,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:particles > post > composite",
+     "depth": 2,
+     "selfMs": 0.07469727810650885,
+     "totalMs": 0.07469727810650885,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:particles > text",
+     "depth": 1,
+     "selfMs": 0.001876260355029586,
+     "totalMs": 0.001876260355029586,
+     "calls": 1,
+     "triangles": 82,
+     "points": 0,
+     "instances": 41
+    },
+    {
+     "path": "scene:space",
+     "depth": 0,
+     "selfMs": 0.00003256804733727807,
+     "totalMs": 3.7901964497041405,
+     "calls": 18,
+     "triangles": 8560137,
+     "points": 300000,
+     "instances": 170076
+    },
+    {
+     "path": "scene:space > world",
+     "depth": 1,
+     "selfMs": 3.588068923076923,
+     "totalMs": 3.588068923076923,
+     "calls": 4,
+     "triangles": 8560000,
+     "points": 300000,
+     "instances": 170001
+    },
+    {
+     "path": "scene:space > copy",
+     "depth": 1,
+     "selfMs": 0.04717273372781065,
+     "totalMs": 0.04717273372781065,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > post",
+     "depth": 1,
+     "selfMs": 0.00017666272189349128,
+     "totalMs": 0.1529723076923075,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:space > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.049376378698224845,
+     "totalMs": 0.049376378698224845,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:space > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.027827881656804748,
+     "totalMs": 0.027827881656804748,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:space > post > composite",
+     "depth": 2,
+     "selfMs": 0.07559138461538459,
+     "totalMs": 0.07559138461538459,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > text",
+     "depth": 1,
+     "selfMs": 0.0019499171597633135,
+     "totalMs": 0.0019499171597633135,
+     "calls": 1,
+     "triangles": 124,
+     "points": 0,
+     "instances": 62
+    },
+    {
+     "path": "transition:fade",
+     "depth": 0,
+     "selfMs": 0.000009278106508875731,
+     "totalMs": 0.059050603550295774,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "transition:fade > pass",
+     "depth": 1,
+     "selfMs": 0.05904132544378696,
+     "totalMs": 0.05904132544378696,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.03419247337278107,
+     "totalMs": 0.03419247337278107,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "space>lights@0.5",
+   "frames": 267,
+   "gpu": {
+    "median": 4.794047999999999,
+    "p95": 5.272703999999998,
+    "mean": 4.824520269662922
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 0.20000000018626451,
+    "p95": 0.40000000037252903,
+    "mean": 0.23370786516993455
+   },
+   "bound": "gpu",
+   "calls": 37,
+   "triangles": 12656318,
+   "points": 300000,
+   "instances": 174174,
+   "memory": {
+    "gl": {
+     "textures": 225603636,
+     "renderbuffers": 298598400,
+     "buffers": 42976580,
+     "total": 567178616
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 266,
+     "gpu": 4.812416000000003,
+     "cpu": 0.20000000018626451
+    },
+    {
+     "frames": 267,
+     "gpu": 4.794047999999999,
+     "cpu": 0.20000000018626451
+    },
+    {
+     "frames": 262,
+     "gpu": 4.816576000000001,
+     "cpu": 0.20000000018626451
+    }
+   ],
+   "spread": 0.00469916029209605,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000015220973782771512,
+     "totalMs": 0.000015220973782771512,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:space",
+     "depth": 0,
+     "selfMs": 0.00009444194756554331,
+     "totalMs": 3.1217965543071213,
+     "calls": 18,
+     "triangles": 8560137,
+     "points": 300000,
+     "instances": 170076
+    },
+    {
+     "path": "scene:space > world",
+     "depth": 1,
+     "selfMs": 2.9486388014981246,
+     "totalMs": 2.9486388014981246,
+     "calls": 4,
+     "triangles": 8560000,
+     "points": 300000,
+     "instances": 170001
+    },
+    {
+     "path": "scene:space > copy",
+     "depth": 1,
+     "selfMs": 0.03581255430711612,
+     "totalMs": 0.03581255430711612,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > post",
+     "depth": 1,
+     "selfMs": 0.0001764194756554307,
+     "totalMs": 0.13550717602996243,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:space > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04210996254681646,
+     "totalMs": 0.04210996254681646,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:space > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.02732164794007486,
+     "totalMs": 0.02732164794007486,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:space > post > composite",
+     "depth": 2,
+     "selfMs": 0.06589914606741573,
+     "totalMs": 0.06589914606741573,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:space > text",
+     "depth": 1,
+     "selfMs": 0.0017435805243445678,
+     "totalMs": 0.0017435805243445678,
+     "calls": 1,
+     "triangles": 124,
+     "points": 0,
+     "instances": 62
+    },
+    {
+     "path": "scene:lights",
+     "depth": 0,
+     "selfMs": 0.000031280898876404474,
+     "totalMs": 1.6254348464419421,
+     "calls": 17,
+     "triangles": 4096179,
+     "points": 0,
+     "instances": 4096
+    },
+    {
+     "path": "scene:lights > world",
+     "depth": 1,
+     "selfMs": 1.4426210037453182,
+     "totalMs": 1.4426210037453182,
+     "calls": 3,
+     "triangles": 4096002,
+     "points": 0,
+     "instances": 4001
+    },
+    {
+     "path": "scene:lights > copy",
+     "depth": 1,
+     "selfMs": 0.0400850936329588,
+     "totalMs": 0.0400850936329588,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > post",
+     "depth": 1,
+     "selfMs": 0.00014154307116104878,
+     "totalMs": 0.14086064419475658,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:lights > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04516782022471911,
+     "totalMs": 0.04516782022471911,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:lights > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.027799850187265905,
+     "totalMs": 0.027799850187265905,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:lights > post > composite",
+     "depth": 2,
+     "selfMs": 0.06775143071161045,
+     "totalMs": 0.06775143071161045,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > text",
+     "depth": 1,
+     "selfMs": 0.0018368239700374545,
+     "totalMs": 0.0018368239700374545,
+     "calls": 1,
+     "triangles": 164,
+     "points": 0,
+     "instances": 82
+    },
+    {
+     "path": "transition:fade",
+     "depth": 0,
+     "selfMs": 0.000005992509363295875,
+     "totalMs": 0.04562972284644193,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "transition:fade > pass",
+     "depth": 1,
+     "selfMs": 0.045623730337078665,
+     "totalMs": 0.045623730337078665,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.03164392509363294,
+     "totalMs": 0.03164392509363294,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "lights>glass@0.5",
+   "frames": 30,
+   "gpu": {
+    "median": 32.909376,
+    "p95": 34.310272000000005,
+    "mean": 33.05320426666666
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 33.299999999813735,
+    "p95": 34.5,
+    "mean": 33.333333333333336
+   },
+   "bound": "cpu",
+   "calls": 4033,
+   "triangles": 4104296,
+   "points": 0,
+   "instances": 8162,
+   "memory": {
+    "gl": {
+     "textures": 225603636,
+     "renderbuffers": 298598400,
+     "buffers": 42976580,
+     "total": 567178616
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 30,
+     "gpu": 32.909376,
+     "cpu": 33.299999999813735
+    },
+    {
+     "frames": 30,
+     "gpu": 32.98195199999998,
+     "cpu": 33.10000000055879
+    },
+    {
+     "frames": 30,
+     "gpu": 33.289503999999994,
+     "cpu": 33.39999999944121
+    }
+   ],
+   "spread": 0.011550750764766526,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000020266666666666667,
+     "totalMs": 0.000020266666666666667,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:lights",
+     "depth": 0,
+     "selfMs": 0.0000352,
+     "totalMs": 1.760459733333332,
+     "calls": 17,
+     "triangles": 4096179,
+     "points": 0,
+     "instances": 4096
+    },
+    {
+     "path": "scene:lights > world",
+     "depth": 1,
+     "selfMs": 1.5435487999999997,
+     "totalMs": 1.5435487999999997,
+     "calls": 3,
+     "triangles": 4096002,
+     "points": 0,
+     "instances": 4001
+    },
+    {
+     "path": "scene:lights > copy",
+     "depth": 1,
+     "selfMs": 0.03930666666666668,
+     "totalMs": 0.03930666666666668,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > post",
+     "depth": 1,
+     "selfMs": 0.00006186666666666666,
+     "totalMs": 0.174992,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:lights > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.05956053333333333,
+     "totalMs": 0.05956053333333333,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:lights > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.029042133333333338,
+     "totalMs": 0.029042133333333338,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:lights > post > composite",
+     "depth": 2,
+     "selfMs": 0.08632746666666666,
+     "totalMs": 0.08632746666666666,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:lights > text",
+     "depth": 1,
+     "selfMs": 0.002577066666666667,
+     "totalMs": 0.002577066666666667,
+     "calls": 1,
+     "triangles": 164,
+     "points": 0,
+     "instances": 82
+    },
+    {
+     "path": "scene:glass",
+     "depth": 0,
+     "selfMs": 0.00012693333333333332,
+     "totalMs": 31.22762133333335,
+     "calls": 4014,
+     "triangles": 8115,
+     "points": 0,
+     "instances": 4064
+    },
+    {
+     "path": "scene:glass > world",
+     "depth": 1,
+     "selfMs": 31.03235093333333,
+     "totalMs": 31.03235093333333,
+     "calls": 4000,
+     "triangles": 8000,
+     "points": 0,
+     "instances": 4000
+    },
+    {
+     "path": "scene:glass > copy",
+     "depth": 1,
+     "selfMs": 0.03449493333333333,
+     "totalMs": 0.03449493333333333,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > post",
+     "depth": 1,
+     "selfMs": 0.000055466666666666655,
+     "totalMs": 0.15981866666666672,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:glass > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.0472576,
+     "totalMs": 0.0472576,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:glass > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.028432,
+     "totalMs": 0.028432,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:glass > post > composite",
+     "depth": 2,
+     "selfMs": 0.0840736,
+     "totalMs": 0.0840736,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > text",
+     "depth": 1,
+     "selfMs": 0.0008298666666666667,
+     "totalMs": 0.0008298666666666667,
+     "calls": 1,
+     "triangles": 102,
+     "points": 0,
+     "instances": 51
+    },
+    {
+     "path": "transition:fade",
+     "depth": 0,
+     "selfMs": 0.000006399999999999999,
+     "totalMs": 0.03741973333333334,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "transition:fade > pass",
+     "depth": 1,
+     "selfMs": 0.037413333333333326,
+     "totalMs": 0.037413333333333326,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.027683200000000012,
+     "totalMs": 0.027683200000000012,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  },
+  {
+   "address": "glass>text3d@0.5",
+   "frames": 30,
+   "gpu": {
+    "median": 33.58172799999998,
+    "p95": 34.649215999999996,
+    "mean": 33.521880533333324
+   },
+   "gpuSource": "timer",
+   "cpu": {
+    "median": 33.799999999813735,
+    "p95": 35,
+    "mean": 33.83999999994412
+   },
+   "bound": "cpu",
+   "calls": 4230,
+   "triangles": 11814,
+   "points": 0,
+   "instances": 5921,
+   "memory": {
+    "gl": {
+     "textures": 225603636,
+     "renderbuffers": 298598400,
+     "buffers": 42976580,
+     "total": 567178616
+    },
+    "targets": 464715984,
+    "heap": 86400000
+   },
+   "rounds": [
+    {
+     "frames": 30,
+     "gpu": 33.58172799999998,
+     "cpu": 33.799999999813735
+    },
+    {
+     "frames": 30,
+     "gpu": 33.91468800000002,
+     "cpu": 34.200000000186265
+    },
+    {
+     "frames": 30,
+     "gpu": 33.96198399999998,
+     "cpu": 34.5
+    }
+   ],
+   "spread": 0.01132330057583708,
+   "unstable": false,
+   "sections": [
+    {
+     "path": "(frame)",
+     "depth": 0,
+     "selfMs": 0.000020266666666666667,
+     "totalMs": 0.000020266666666666667,
+     "calls": 0,
+     "triangles": 0,
+     "points": 0,
+     "instances": 0
+    },
+    {
+     "path": "scene:glass",
+     "depth": 0,
+     "selfMs": 0.000017066666666666667,
+     "totalMs": 32.945195733333335,
+     "calls": 4014,
+     "triangles": 8115,
+     "points": 0,
+     "instances": 4064
+    },
+    {
+     "path": "scene:glass > world",
+     "depth": 1,
+     "selfMs": 32.694245333333335,
+     "totalMs": 32.694245333333335,
+     "calls": 4000,
+     "triangles": 8000,
+     "points": 0,
+     "instances": 4000
+    },
+    {
+     "path": "scene:glass > copy",
+     "depth": 1,
+     "selfMs": 0.036689066666666666,
+     "totalMs": 0.036689066666666666,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > post",
+     "depth": 1,
+     "selfMs": 0.000045866666666666666,
+     "totalMs": 0.20662186666666665,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:glass > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.07508266666666667,
+     "totalMs": 0.07508266666666667,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:glass > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.041417600000000006,
+     "totalMs": 0.041417600000000006,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:glass > post > composite",
+     "depth": 2,
+     "selfMs": 0.09007573333333334,
+     "totalMs": 0.09007573333333334,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:glass > text",
+     "depth": 1,
+     "selfMs": 0.007622399999999999,
+     "totalMs": 0.007622399999999999,
+     "calls": 1,
+     "triangles": 102,
+     "points": 0,
+     "instances": 51
+    },
+    {
+     "path": "scene:text3d",
+     "depth": 0,
+     "selfMs": 0.000027733333333333338,
+     "totalMs": 0.5091797333333329,
+     "calls": 214,
+     "triangles": 3697,
+     "points": 0,
+     "instances": 1855
+    },
+    {
+     "path": "scene:text3d > world",
+     "depth": 1,
+     "selfMs": 0.3088085333333333,
+     "totalMs": 0.3088085333333333,
+     "calls": 200,
+     "triangles": 3600,
+     "points": 0,
+     "instances": 1800
+    },
+    {
+     "path": "scene:text3d > copy",
+     "depth": 1,
+     "selfMs": 0.03455893333333333,
+     "totalMs": 0.03455893333333333,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:text3d > post",
+     "depth": 1,
+     "selfMs": 0.001714133333333333,
+     "totalMs": 0.16449493333333337,
+     "calls": 12,
+     "triangles": 12,
+     "points": 0,
+     "instances": 12
+    },
+    {
+     "path": "scene:text3d > post > bloom.down",
+     "depth": 2,
+     "selfMs": 0.04778346666666666,
+     "totalMs": 0.04778346666666666,
+     "calls": 6,
+     "triangles": 6,
+     "points": 0,
+     "instances": 6
+    },
+    {
+     "path": "scene:text3d > post > bloom.up",
+     "depth": 2,
+     "selfMs": 0.029792000000000006,
+     "totalMs": 0.029792000000000006,
+     "calls": 5,
+     "triangles": 5,
+     "points": 0,
+     "instances": 5
+    },
+    {
+     "path": "scene:text3d > post > composite",
+     "depth": 2,
+     "selfMs": 0.08520533333333334,
+     "totalMs": 0.08520533333333334,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "scene:text3d > text",
+     "depth": 1,
+     "selfMs": 0.0012896,
+     "totalMs": 0.0012896,
+     "calls": 1,
+     "triangles": 84,
+     "points": 0,
+     "instances": 42
+    },
+    {
+     "path": "transition:fade",
+     "depth": 0,
+     "selfMs": 0.0000096,
+     "totalMs": 0.03860693333333333,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "transition:fade > pass",
+     "depth": 1,
+     "selfMs": 0.03859733333333333,
+     "totalMs": 0.03859733333333333,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    },
+    {
+     "path": "present",
+     "depth": 0,
+     "selfMs": 0.028877866666666672,
+     "totalMs": 0.028877866666666672,
+     "calls": 1,
+     "triangles": 1,
+     "points": 0,
+     "instances": 1
+    }
+   ]
+  }
+ ]
+}

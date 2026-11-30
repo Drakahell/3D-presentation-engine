@@ -686,6 +686,6 @@ export function drawBlocks(
   if (clear) gfx.clear(target, clear);
   for (const b of list) {
     if (!b.visible) continue;
-    gfx.draw(b.object as Object3D, camera ?? view.camera, target, { clear: false });
+    gfx.draw(b.object as Object3D, camera ?? view.camera, target, { clear: false, label: 'text' });
   }
 }

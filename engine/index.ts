@@ -1,5 +1,18 @@
 // Public engine API. Decks import only from here.
-export { createDeck, type Deck, type DeckAudio, type DeckEvents, type DeckInfo, type DeckOptions, type DebugState } from './core/deck';
+export {
+  createDeck,
+  type Deck,
+  type DeckAudio,
+  type DeckEvents,
+  type DeckInfo,
+  type DeckOptions,
+  type DeckProfile,
+  type DebugState,
+  type MemoryReport,
+  type StartupReport,
+} from './core/deck';
+export type { Distribution, ProfileReport, SectionStats } from './gfx/profiler';
+export type { GlStats } from './gfx/glstats';
 export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
 // Sound definitions and DSP live in '@engine/audio/synth' (also loaded by the synth worker).
 export type { AudioOptions, AudioState, BedRef, PlayOptions, SampleDef, SoundRef, TransitionAudio } from './audio/engine';
