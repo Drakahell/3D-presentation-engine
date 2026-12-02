@@ -22,6 +22,14 @@
     "space>world@0.5",
     "world>lights@0.5",
     "lights>pbr@0.5",
-    "pbr>glass@0.5"
+    "pbr>glass@0.5",
+    "optics/1",
+    "optics/2",
+    "optics/3@2",
+    "impostors/1",
+    "impostors/2",
+    "impostors/3@3",
+    "text3d>optics@0.5",
+    "optics>impostors@0.5"
   ]
 }

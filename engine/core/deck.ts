@@ -245,8 +245,23 @@ export interface Deck {
     seek(address: string): Promise<void>;
     /** Address of what is on screen (exact after seek; nearest reproducible frame in a live show). */
     address(): string;
-    /** Render one frame now and return the canvas as a data URL (PNG by default; `quality` 0..1 for JPEG / WebP). */
+    /**
+     * Render one frame now and return the canvas as a data URL (PNG by default; `quality` 0..1 for JPEG / WebP).
+     * With temporal passes on screen the frame is rendered as many times as they need to converge
+     * (TAA, temporal upscale: engine/gfx/temporal.ts), so the image does not depend on earlier frames.
+     */
     capture(type?: string, quality?: number): string;
+    /**
+     * Tests: `scale` overrides every temporal pass's resolution (1 = full; null = their own),
+     * `frames` the subframes a capture renders (null = what the passes ask for); `live`: a capture
+     * renders one ordinary frame instead (histories carry on: call it repeatedly to watch them settle).
+     */
+    temporal(o?: { scale?: number | null; frames?: number | null; live?: boolean }): {
+      scale: number | null;
+      frames: number | null;
+      live: boolean;
+      frame: number;
+    };
     /**
      * Frame profiler: true starts collecting (clears earlier frames), false stops (keeps them);
      * no argument just reads. GPU time per section, CPU time, draw counters, memory, startup.
@@ -410,6 +425,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   let paused = false;
   /** th.frozen was set by seek (navigation releases it). */
   let seekHeld = false;
+  /** debug.temporal: subframes per capture (null = what the temporal passes ask for). */
+  let captureFrames: number | null = null;
+  let captureLive = false;
   const autoHold = opts.auto?.hold ?? DEFAULT_HOLD;
   const autoLoop = opts.auto?.loop ?? params.has('loop');
   /** Show-window UI (overview, help, notices, presenter link); created once the show runs. */
@@ -678,6 +696,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     const b = clamp(Math.round(beat), 0, h.state.n - 1);
     if (idx === cur) {
       h.reset(b, false);
+      gfx.temporal.cut(); // the picture jumps: no history to carry over
       h.inst?.enter?.(h.state);
       moved();
       return;
@@ -729,6 +748,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       hosts[cur]!.step(dt);
       if (auto) autoStep();
     }
+    gfx.tick(time); // camera motion for motion blur, sampled per logic step (seeks reproduce it)
   };
 
   const render = () => {
@@ -1231,6 +1251,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     h.park(false);
     h.reset(beat, false);
     h.inst!.enter?.(h.state);
+    gfx.temporal.cut();
     cur = idx;
     time = 0;
     black = blackTarget;
@@ -1343,9 +1364,33 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         resize();
         text.flush(textPpu());
         post.setTime(time);
-        render();
+        // Temporal passes converge: the same instant rendered with the jitter sequence restarted,
+        // each history the exact mean of its subframes (engine/gfx/temporal.ts). Scenes without
+        // them render once, as before.
+        const clock = gfx.temporal;
+        if (captureLive) {
+          render(); // one more live frame: histories carry on
+          return canvas.toDataURL(type, q);
+        }
+        try {
+          clock.beginConverge(0);
+          render();
+          const n = captureFrames ?? clock.needed;
+          for (let i = 1; i < n; i++) {
+            clock.beginConverge(i);
+            render();
+          }
+        } finally {
+          clock.endConverge();
+        }
         // same task as the draw: the drawing buffer is still intact
         return canvas.toDataURL(type, q);
+      },
+      temporal(o) {
+        if (o?.scale !== undefined) gfx.temporal.scaleOverride = o.scale;
+        if (o?.frames !== undefined) captureFrames = o.frames;
+        if (o?.live !== undefined) captureLive = o.live;
+        return { scale: gfx.temporal.scaleOverride, frames: captureFrames, live: captureLive, frame: gfx.temporal.frame };
       },
       measure(frames) {
         if (!prof.active) throw new Error('debug.measure: start the profiler first (debug.profile(true))');

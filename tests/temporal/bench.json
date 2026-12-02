@@ -1,0 +1,13 @@
+{
+  "size": [960, 540],
+  "min": 35,
+  "liveMin": 30,
+  "movingMin": 23,
+  "limits": {
+    "optics/1": { "live": 31, "moving": 31 },
+    "optics/2": { "live": 38, "moving": 37 },
+    "optics/3@2": { "moving": 33 },
+    "impostors/2": { "moving": 30 }
+  },
+  "frames": ["optics/1", "optics/2", "optics/3@2", "impostors/2", "impostors/3@3"]
+}

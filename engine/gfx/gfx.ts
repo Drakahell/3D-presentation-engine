@@ -29,6 +29,7 @@ import {
   LinearFilter,
   LinearMipmapLinearFilter,
   LinearSRGBColorSpace,
+  Matrix4,
   Mesh,
   NearestFilter,
   NoBlending,
@@ -40,6 +41,7 @@ import {
   UnsignedByteType,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
   type Blending,
@@ -53,6 +55,7 @@ import type { GlStats } from './glstats';
 import { Profiler } from './profiler';
 import copyFrag from './shaders/copy.glsl';
 import presentFrag from './shaders/present.glsl';
+import { createHistory, createTemporalClock, type History, type TemporalClock, type TemporalOptions } from './temporal';
 
 ColorManagement.enabled = false;
 
@@ -60,6 +63,16 @@ const VERT = `precision highp float;
 in vec2 position;
 out vec2 vUv;
 void main() { vUv = position * .5 + .5; gl_Position = vec4(position, 0., 1.); }`;
+
+/** Temporal passes: the low-resolution samples are taken at jittered positions of the output (temporal.ts). */
+const VERT_TEMPORAL = `precision highp float;
+in vec2 position;
+out vec2 vUv;
+uniform vec4 uUvXform;
+void main() { vUv = (position * .5 + .5) * uUvXform.xy + uUvXform.zw; gl_Position = vec4(position, 0., 1.); }`;
+
+const OUT_FRAG = `uniform sampler2D tSrc;
+void main() { o = vec4(texture(tSrc, vUv).rgb, 1.); }`;
 
 /** Prepended to every pass fragment shader. */
 const FRAG_PROLOGUE = `precision highp float;
@@ -109,6 +122,16 @@ export interface PassOptions {
   /** Section name in the frame profiler (default 'pass'). */
   label?: string;
   defines?: Record<string, string | number>;
+  /**
+   * Accumulate over frames (temporal.ts): rendered at `scale` of the output
+   * resolution with a jitter that moves every frame, then resolved into a
+   * full-resolution history and drawn into the target (blend 'none' or 'add').
+   * The target must be at the render size. The shader sees uRes = the output
+   * size and vUv at its jittered sample position; `uFrame` (float) changes
+   * every frame and every capture subframe (seed per-frame noise with it).
+   * A world.pass() is reprojected with the world's depth and camera motion.
+   */
+  temporal?: boolean | TemporalOptions;
 }
 
 export interface Pass {
@@ -132,6 +155,12 @@ export interface Gfx {
   readonly profiler: Profiler;
   /** Live GL allocation and draw counters, when installed (debug and dev builds), else null. */
   readonly glstats: GlStats | null;
+  /** Frame counter, jitter sequence and capture convergence of temporal passes (temporal.ts). */
+  readonly temporal: TemporalClock;
+  /** Logic step done (the deck calls this after each update with the deck time): worlds sample camera motion here. */
+  tick(time: number): void;
+  /** Called on every tick; returns an unsubscribe function. */
+  onTick(fn: (time: number) => void): () => void;
   /** Render size in pixels (canvas x render scale): what scenes and resizable targets use. */
   readonly size: Readonly<Vector2>;
   /** Canvas drawing-buffer size in pixels. */
@@ -268,6 +297,8 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
   renderer.setPixelRatio(1); // the drawing buffer is sized in pixels by the deck
   renderer.outputColorSpace = LinearSRGBColorSpace; // no implicit encode
   const profiler = new Profiler(gl, renderer, glstats);
+  const temporal = createTemporalClock();
+  const tickers = new Set<(time: number) => void>();
 
   // One triangle covering the screen: no diagonal seam, fewer fragments than a quad.
   const triangle = new BufferGeometry();
@@ -384,23 +415,31 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     if (e && !e.written) warnRead(by, 'drawing blends over');
   };
 
-  function pass(fragment: string, extra: Record<string, unknown> = {}, options: PassOptions = {}): Pass {
+  function pass(fragment: string, extra: Record<string, unknown> = {}, options: PassOptions = {}, owner: Gfx | null = null): Pass {
     const uniforms: Uniforms = { uRes: { value: new Vector2() }, uTime: { value: 0 } };
     for (const [k, v] of Object.entries(extra)) {
       uniforms[k] = v !== null && typeof v === 'object' && 'value' in v ? (v as IUniform) : { value: v };
     }
     const blend = options.blend ?? 'none';
     const label = options.label ?? 'pass';
+    const temporalOpts = options.temporal ? (options.temporal === true ? {} : options.temporal) : null;
+    if (temporalOpts) {
+      if (blend === 'alpha') throw new Error('gfx.pass: a temporal pass draws with blend "none" or "add"');
+      uniforms.uUvXform = { value: new Vector4(1, 1, 0, 0) };
+      uniforms.uFrame ??= { value: 0 };
+    }
+    // a temporal pass renders its samples unblended; the blend applies when they are drawn out
+    const own = temporalOpts ? 'none' : blend;
     const material = new RawShaderMaterial({
       glslVersion: GLSL3,
-      vertexShader: VERT,
+      vertexShader: temporalOpts ? VERT_TEMPORAL : VERT,
       fragmentShader: FRAG_PROLOGUE + fragment,
       uniforms,
       defines: options.defines ?? {},
       depthTest: false,
       depthWrite: false,
-      blending: BLEND[blend],
-      transparent: blend !== 'none',
+      blending: BLEND[own],
+      transparent: own !== 'none',
     });
     const mesh = new Mesh(triangle, material);
     mesh.frustumCulled = false;
@@ -408,22 +447,28 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     scene.add(mesh);
     scene.matrixWorldAutoUpdate = false;
 
+    const draw = (target: RenderTarget | null, w: number, h: number) => {
+      (uniforms.uRes!.value as Vector2).set(w, h);
+      if (checks) {
+        checkReads(p, uniforms);
+        if (own !== 'none') checkOver(p, target);
+        else markWritten(target);
+      }
+      profiler.push(label);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, passCamera);
+      profiler.pop();
+    };
+    const t = temporalOpts ? temporalPass(temporalOpts, uniforms, draw, owner ?? api, label, blend) : null;
     const p: Pass = {
       uniforms,
       render(target = null) {
-        (uniforms.uRes!.value as Vector2).set(target ? target.width : canvasSize.x, target ? target.height : canvasSize.y);
-        if (checks) {
-          checkReads(p, uniforms);
-          if (blend !== 'none') checkOver(p, target);
-          else markWritten(target);
-        }
-        profiler.push(label);
-        renderer.setRenderTarget(target);
-        renderer.render(scene, passCamera);
-        profiler.pop();
+        if (t?.render(target)) return;
+        draw(target, target ? target.width : canvasSize.x, target ? target.height : canvasSize.y);
       },
       dispose() {
         material.dispose();
+        t?.dispose();
         passes.delete(p);
         compilers.delete(compile);
       },
@@ -432,6 +477,78 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     passes.add(p);
     compilers.add(compile);
     return p;
+  }
+
+  /**
+   * The temporal part of a pass: samples at 1/n into a target of its own,
+   * resolved into a history, drawn into the target. render() returns false
+   * when the target is not at the render size (the pass then draws as usual).
+   */
+  function temporalPass(
+    o: TemporalOptions,
+    uniforms: Uniforms,
+    draw: (target: RenderTarget, w: number, h: number) => void,
+    owner: Gfx,
+    label: string,
+    blend: NonNullable<PassOptions['blend']>,
+  ) {
+    let low: RenderTarget | null = null;
+    // made now, so warm-up compiles their programs with the rest
+    const history: History = createHistory(api, owner, `${label}:temporal`);
+    const out: Pass = pass(OUT_FRAG, { tSrc: null }, { blend, label: `${label}:out` });
+    let warned = false;
+    const jit = { cell: new Vector2(), h: new Vector2() };
+    const at = new Vector2();
+    return {
+      render(target: RenderTarget | null): boolean {
+        if (!target || target.width !== size.x || target.height !== size.y) {
+          if (!warned) {
+            warned = true;
+            console.warn(`[gfx] temporal pass "${label}": the target is not at the render size; drawn without accumulation`);
+          }
+          return false;
+        }
+        const W = target.width;
+        const H = target.height;
+        const n = Math.max(1, Math.min(4, Math.round(1 / (temporal.scaleOverride ?? o.scale ?? 0.5))));
+        const lw = Math.ceil(W / n);
+        const lh = Math.ceil(H / n);
+        if (!low || low.width !== lw || low.height !== lh) {
+          if (low) owner.free(low);
+          low = owner.target({ width: lw, height: lh, type: 'half' });
+        }
+        temporal.jitter(n, jit);
+        // fragment centre (L + 0.5) / lw  ->  output position (L*n + cell + 0.5 + h) / W
+        (uniforms.uUvXform!.value as Vector4).set(
+          (lw * n) / W,
+          (lh * n) / H,
+          (jit.cell.x + 0.5 - n / 2 + jit.h.x) / W,
+          (jit.cell.y + 0.5 - n / 2 + jit.h.y) / H,
+        );
+        uniforms.uFrame!.value = temporal.index;
+        draw(low, W, H);
+        at.set(jit.cell.x + 0.5 + jit.h.x, jit.cell.y + 0.5 + jit.h.y);
+        const res = history.resolve({
+          samples: low.texture,
+          n,
+          jit: at,
+          depth: (uniforms.tDepth?.value as Texture | null | undefined) ?? null,
+          reproj: (uniforms.uReproj?.value as Matrix4 | undefined) ?? null,
+          clamp: o.clamp ?? 1.25,
+          frames: o.frames ?? 8,
+          still: o.still ?? 1,
+        });
+        out.uniforms.tSrc!.value = res.texture;
+        out.render(target);
+        return true;
+      },
+      dispose() {
+        history.dispose();
+        out.dispose();
+        if (low) owner.free(low);
+        low = null;
+      },
+    };
   }
 
   const copyPass = pass(copyFrag, { tSrc: null }, { label: 'copy' });
@@ -444,6 +561,14 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     gl,
     profiler,
     glstats,
+    temporal,
+    tick(time) {
+      for (const fn of [...tickers]) fn(time);
+    },
+    onTick(fn) {
+      tickers.add(fn);
+      return () => void tickers.delete(fn);
+    },
     size,
     canvasSize,
     get scale() {
@@ -468,6 +593,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     restore() {
       parallel = extensions(gl);
       profiler.restore();
+      temporal.cut(); // histories were in the lost context
     },
     target: (o) => makeTarget(o, null),
     free(t) {
@@ -493,6 +619,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       return h;
     },
     endFrame() {
+      temporal.advance();
       for (const e of [...leased]) unlease(e);
       const now = performance.now();
       if (now - lastTrim > 1000) {
@@ -527,7 +654,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       compilers.add(fn);
       return () => void compilers.delete(fn);
     },
-    pass,
+    pass: (f, u, o) => pass(f, u, o),
     copy(src, dst) {
       copyPass.uniforms.tSrc!.value = isTarget(src) ? src.texture : src;
       copyPass.render(dst);
@@ -566,6 +693,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     scoped(owner) {
       const s = Object.create(api) as Gfx;
       s.target = (o) => makeTarget(o, owner);
+      s.pass = (f, u, o) => pass(f, u, o, s);
       return s;
     },
     park(owner, parked) {

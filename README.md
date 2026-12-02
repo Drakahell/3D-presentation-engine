@@ -16,6 +16,7 @@ npm run test:visual -- sandbox           # compare tests/visual/sandbox against 
 npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
 npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
 npm run test:passes -- bench             # render-pass counts over time: a static shadow is drawn once, cascades follow the camera
+npm run test:temporal -- stardust        # temporal passes / TAA: PSNR against a full-resolution reference (tests/temporal)
 npm run bench -- stardust                # performance on this machine's GPU: every beat and transition (see below)
 npm run bench -- bench --sections        # the stress deck, with GPU ms per pass
 npm run bench -- stardust --check        # compare with tests/perf/stardust/<machine>@1920x1080.json (--save writes it)
@@ -30,7 +31,9 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
   animated particles and 1M points, a 2 km procedural field of 170k objects (no culling, no LOD), the same kind
   of field on the world core (`world`: 100k objects of 3 meshes with LOD chains, chunk culling, camera rig,
   generated in a worker), PBR with 8 point lights and a shadow
-  map, 2 000 translucent panes, 200 world-space text blocks; every transition puts two of them on screen.
+  map, 2 000 translucent panes, 200 world-space text blocks, post v2 on a world (`optics`: TAA + GTAO, depth
+  of field, motion blur, volumetric light), the rock belt with impostors (`impostors`); every transition puts
+  two of them on screen.
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -263,6 +266,14 @@ update(s) { world.rig(s, { pos: [0, 400, 1500], look: [0, 0, 0] }, [{ beat: 1, p
   with `INSTANCE_POINTS` defined (same uniforms): set `gl_PointSize = instancePointSize(it, depth)`. Animate
   many instances in the vertex shader (uniforms, `data`); writes are for placement (moving one rebuilds the
   grid). `margin` grows chunk bounds for displacement done in the shader.
+- `{ geometry: 'impostor', below: 9, impostor: { source, views: 8, size: 64 } }` (engine materials,
+  `world.mat`): one camera-facing quad per instance, textured from albedo and object-space normals of the
+  source mesh (default: the first level's) baked from 8 x 8 directions over the sphere at warm-up. Lit at
+  run time like the mesh (rotated instances and moving lights stay right); each pixel blends the four nearest
+  views where its ray meets their planes, so turning around an object morphs instead of popping. Impostors
+  cast shadows as quads turned to the light, cut out by the atlas. Custom vertex/surface hooks are not
+  baked. Bench `impostors` (70 000 rocks, RTX 5060, 1080p): 2.3 ms GPU with impostors as the far level
+  instead of 3.6 ms with the 80-triangle mesh.
 - `groups: n` (≤ 16) + `set.groups[g]` (an `Object3D`, not in the scene): whole groups move, culled with their
   transform — animate them with `track()`.
 - `generate(name, params)` runs a deterministic generator in a worker (imported on first use) and caches the
@@ -329,6 +340,58 @@ update(s) { mat.time = s.t; }                               // uTime of every ma
 - Bench `pbr` (RTX 5060, 1080p): the `lights` scene on engine materials with IBL and a static shadow 2.2 ms GPU
   (three's version 1.6 ms, re-drawing its shadow every frame); 20 000 rocks at sunset with 3 cascades 1.1 ms
   held, 2.9 ms in flight (1.5 ms of it re-drawing the cascades), CPU ≤ 0.6 ms.
+
+### Post v2: TAA, occlusion, depth of field, motion blur, volumes, temporal passes (stage 15)
+
+```ts
+const chain = post.chain('film', { taa: { on: true }, ao: { strength: 0.8, radius: 0.6 } }, { world });
+const vol = world.volume({ density: 0.03, anisotropy: 0.6, steps: 48 });      // light shafts from world.shadows
+const sky = gfx.pass(raymarchGlsl, { … }, { temporal: { scale: 0.5 } });        // a quarter of the pixels a frame
+update(s) { chain.params.dof.aperture = 0.01 * s.k(1); chain.params.motionBlur.shutter = 0.5; }
+render(out) { world.draw(); gfx.copy(world.target, chain.input); vol.render(chain.input); chain.render(out); }
+```
+
+- A chain made with `{ world }` runs **world stages** before bloom, each off at its zero value:
+  `ao` (GTAO at half resolution from depth alone: 2 slices × 4 steps, a 4x4 pattern, a depth-aware blur and
+  upsample; `strength`, `radius` in world units) → `dof` (`aperture` = blur of infinity as a fraction of the frame height, `focus` in world units or `null` for
+  the camera's look target from `shots`/`rig`, `maxBlur`, `samples`; half resolution, scatter-as-gather on a
+  golden-angle spiral, so a sharp subject keeps its edge and small highlights become bokeh discs) →
+  `taa` (`on`, `clamp`, `frames`, `still`) → `motionBlur` (`shutter` in 60 Hz frames, 0.5 = 180°; camera motion from depth and the camera of the last
+  two logic steps — not frames, so it does not depend on the refresh rate and seeks reproduce it; objects
+  moving on their own are not blurred). Draw the world in the same frame, before `chain.render`.
+  The noise patterns of AO and DOF move every frame only with TAA on (it averages them before motion blur);
+  without TAA, and in motion blur always, they hold still, so nothing flickers.
+- **TAA**: the world draws with a Halton sub-pixel jitter (after shadows and culling, which do not see it) and
+  the chain folds each frame into a history: reprojected with depth and both cameras, read with Catmull-Rom,
+  clipped to the current neighbourhood in YCoCg, blended in a perceptual space. It smooths what MSAA cannot:
+  shader noise, specular, thin rods, sub-pixel points. The clip also smooths away highlights thinner than a
+  pixel that only some jitter positions catch (sparkles on thin rods). For held shots of static scenery
+  `still: 6` clips 6 times wider and blends in linear light where the history did not move (the camera
+  holds), and keeps them (bench `optics/1`, see ENGINE_ROADMAP stage 15); content that changes on its own
+  under a still camera then ghosts more (bench `pbr/3` with animated hooks), so the default is 1 (off).
+  `clamp: 0` drops the clip everywhere, also where the camera moves.
+- **Temporal passes** (`gfx.pass(…, { temporal: { scale, clamp, frames } })`, also `world.pass`): render
+  `scale` (1/2, 1/3, 1/4) of the pixels each frame at a jittered position inside each n x n block and resolve
+  into a history at full resolution; each pixel gets an exact sample of its own every n² frames. The shader
+  sees `uRes` = the output size and vUv at its sample; seed per-frame noise with `uFrame`. A `world.pass` is
+  reprojected with the world's camera motion. Below full resolution only pixels that got their own sample
+  clip the history (faint stars stay). stardust `cloud` runs this way: 3.4–3.7 ms instead of 10–12.5 ms
+  (RTX 5060, 1080p).
+- **Volumetric light** (`world.volume()` → `{ params, render(target), dispose }`): the world's lights scattered
+  by the air up to the first surface (Henyey-Greenstein, `density`, `anisotropy`, `height`/`falloff`), the
+  first directional light shadowed by `world.shadows` (one hardware-filtered tap per step), marched at half
+  resolution as a temporal pass and added over the image. Extinction of what lies behind is the fog's.
+- **Determinism**: a live history depends on the frames before it, so captures converge instead —
+  `debug.capture()` renders the same instant as many times as the temporal users ask (TAA 8, a pass at 1/2:
+  16) with the jitter sequence restarted, and every history is the exact mean of its samples (no reprojection,
+  no clipping): the supersampled frame, identical on every run and in any seek order. Frames without
+  temporal users render once, as before. `npm run test:temporal -- stardust` checks quality: PSNR of the
+  converged frame, of a live history after 32 frames, and of a single full-resolution frame against a
+  full-resolution 16-sample reference, plus "moving": the live history after 32 frames while the scene runs,
+  against the converged frame of the instant it reaches (lag, ghosting, cell grids in motion)
+  (`tests/temporal/<deck>.json` with per-address `limits`, `--out dir` saves the images).
+- Cost on an RTX 5060 in 1080p (bench `optics`): AO 0.22 ms, TAA 0.11 ms, DOF 0.27 ms (32 samples), motion
+  blur 0.15 ms (16 samples).
 
 ## Post and quality
 
@@ -494,7 +557,9 @@ progress 0.4), `prism>orbits@0.4` (the same pair going back). `deck.debug.seek(a
 1/60 s steps from a reset with deck time 0 (earlier beats complete, the leaving scene of a transition at
 the end of its last beat), so the same address always gives the same pixels; a seeked transition is held
 until the presenter navigates. `debug.pause(on)`, `debug.address()`, `debug.capture()` (PNG data URL of a
-frame rendered right now), `debug.state()`. Scenes must derive what they draw from `SceneState`
+frame rendered right now; with TAA or temporal passes on screen, the converged frame — see Post v2),
+`debug.temporal({ scale, frames, live })` (tests: force every temporal pass's scale, the subframes per
+capture, or plain live frames), `debug.state()`. Scenes must derive what they draw from `SceneState`
 (and their own seeds): a scene that accumulates hidden state across frames will not reproduce.
 
 **Dev HUD** (dev server; `` ` `` toggles it, `?dev` shows it at start): scene / beat / time, fps, frame and GPU

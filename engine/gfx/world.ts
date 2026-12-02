@@ -51,6 +51,7 @@ import {
   Sphere,
   SRGBColorSpace,
   Texture,
+  Vector2,
   Vector3,
   type Material,
   type Object3D,
@@ -60,6 +61,7 @@ import {
 import type { SceneState } from '../core/beats';
 import { ease as easing, lerp, type Ease } from '../core/math';
 import msaaGlsl from '../shaderlib/msaa.glsl';
+import volumeFrag from '../world/shaders/volume.frag.glsl';
 import { createInstanceSet, type InstanceSet, type InstanceSetOptions } from '../world/instances';
 import { createLights, type Lights } from '../world/lights';
 import { createMaterials, type Materials } from '../world/materials';
@@ -110,6 +112,33 @@ export interface Shot extends Pose {
   from?: number;
   to?: number;
   ease?: Ease;
+}
+
+export interface VolumeOptions {
+  /** Scattering per world unit (default 0.02). */
+  density?: number;
+  /** Henyey-Greenstein g, -1..1 (default 0.6: brighter towards the light). */
+  anisotropy?: number;
+  /** March steps (default 32; at most 128). */
+  steps?: number;
+  /** Longest march, world units (default: the camera's far plane). */
+  maxDistance?: number;
+  /** Full density below this world y, thinning above it by `falloff` per unit (default falloff 0: uniform). */
+  height?: number;
+  falloff?: number;
+  /** Multiplies the scattered light (default white). */
+  tint?: Vec3;
+  /** Fraction of the resolution marched per frame (default 1/2; accumulated over frames). */
+  scale?: number;
+}
+
+/** Light scattered in the air of a world (world.volume): add it over the image. */
+export interface Volume {
+  /** Live values; change them every frame if you like. */
+  readonly params: Required<Omit<VolumeOptions, 'scale' | 'maxDistance'>> & { maxDistance: number | null };
+  /** Add the scattered light into `target` (render size, e.g. chain.input), after world.draw(). */
+  render(target: RenderTarget): void;
+  dispose(): void;
 }
 
 /** A depth range of its own (see World.layer). */
@@ -183,6 +212,13 @@ export interface World {
    */
   pass(fragment: string, uniforms?: Record<string, unknown>, options?: PassOptions): Pass;
   /**
+   * Volumetric light: the world's lights scattered by the air up to the first
+   * surface, the first directional light shadowed by world.shadows (light
+   * shafts). Marched at half resolution and accumulated over frames (a
+   * temporal pass); add it after draw(): `vol.render(chain.input)`.
+   */
+  volume(options?: VolumeOptions): Volume;
+  /**
    * Pose the camera from beat progress: start at `base`, blend towards each shot
    * in order. A slow handheld drift (`drift` world units) is added unless the
    * viewer asked for reduced motion.
@@ -197,6 +233,43 @@ export interface World {
 }
 
 const v = new Vector3();
+
+/**
+ * What post chains need from a world's last draw (post.ts: TAA, AO, DOF,
+ * motion blur). The reprojection matrices map clip space of this draw without
+ * its TAA jitter (pixel centres) to clip space elsewhen; they are built in
+ * world space with float64, so `origin` cancels out.
+ */
+export interface WorldView {
+  /** Depth of the last draw (world.target.depthTexture), null before the first. */
+  readonly depth: Texture | null;
+  /** gfx.temporal.frame of the last draw: the depth is only valid in that frame (a transient target). */
+  readonly frame: number;
+  /** Projection of the last draw, jitter included, and its inverse (view space of the main camera). */
+  readonly proj: Matrix4;
+  readonly invProj: Matrix4;
+  /** clip(this draw) -> clip(the previous draw), both without jitter (pixel centres); identity when there was none. */
+  readonly reproj: Matrix4;
+  /** Distance from the camera to its look target (shots, rig), for depth of field; null if unknown. */
+  readonly lookDist: number | null;
+  /**
+   * clip(this draw) -> clip(`seconds` earlier), extrapolated from the camera
+   * of the last two logic steps (not frames: seeks and captures reproduce it).
+   * False when the camera did not move.
+   */
+  motion(seconds: number, out: Matrix4): boolean;
+  /** A post chain draws this world with TAA when `wants()` says so: the projection is jittered then. */
+  link(wants: () => boolean): () => void;
+}
+
+const views = new WeakMap<World, WorldView>();
+
+/** The post-chain view of a world (see WorldView). */
+export function worldView(world: World): WorldView {
+  const v = views.get(world);
+  if (!v) throw new Error('not a world made by createWorld');
+  return v;
+}
 
 function clearDepth(gfx: Gfx, target: RenderTarget): void {
   gfx.renderer.setRenderTarget(target);
@@ -230,10 +303,71 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   let shadow: ShadowsImpl | null = null;
 
   const world: World = {} as World;
-  /** Aspect and focus shift of `cam` for the current target. */
-  const fit = (cam: PerspectiveCamera) => {
-    const target = getTarget();
-    cam.aspect = target.width / Math.max(1, target.height);
+
+  // ---- post-chain view: jitter, reprojection, camera motion (WorldView) ----
+  const clock = gfx.temporal;
+  const jitterWanted = new Set<() => boolean>();
+  const jit = { cell: new Vector2(), h: new Vector2() };
+  const vpDraw = new Matrix4(); // world space, unjittered, this draw
+  const vpPrev = new Matrix4(); // the same for the previous draw
+  const vpDrawInv = new Matrix4();
+  let prevFrame = -2;
+  /** Camera at the last logic steps (world space, unjittered view-projection). */
+  const snaps: { t: number; vp: Matrix4 }[] = [];
+  let snapEpoch = -1;
+  const view = {
+    depth: null as Texture | null,
+    frame: -1,
+    proj: new Matrix4(),
+    invProj: new Matrix4(),
+    reproj: new Matrix4(),
+    lookDist: null as number | null,
+    motion(seconds: number, out: Matrix4): boolean {
+      const s1 = snaps[snaps.length - 1];
+      if (!s1 || seconds <= 0) return false;
+      // the step before, at least half a 60 Hz step back (a seek may end with a sliver of a step)
+      let s0: { t: number; vp: Matrix4 } | undefined;
+      for (let i = snaps.length - 2; i >= 0 && !s0; i--) if (s1.t - snaps[i]!.t >= 1 / 120) s0 = snaps[i];
+      if (!s0) return false;
+      const k = seconds / (s1.t - s0.t);
+      const a = s0.vp.elements;
+      const b = s1.vp.elements;
+      const d = vpDraw.elements;
+      const e = out.elements;
+      let moved = 0;
+      for (let i = 0; i < 16; i++) {
+        moved = Math.max(moved, Math.abs(a[i]! - b[i]!));
+        e[i] = d[i]! + (a[i]! - b[i]!) * k;
+      }
+      if (moved < 1e-9) return false;
+      out.multiply(vpDrawInv); // from pixel centres, as the reprojection
+      return true;
+    },
+    link(wants: () => boolean) {
+      jitterWanted.add(wants);
+      return () => void jitterWanted.delete(wants);
+    },
+  } satisfies WorldView;
+  views.set(world, view);
+  const unTick = gfx.onTick((t) => {
+    if (snapEpoch !== clock.epoch) {
+      snapEpoch = clock.epoch;
+      snaps.length = 0;
+    }
+    fit(camera, gfx.size.x / Math.max(1, gfx.size.y));
+    const s = snaps.length >= 4 ? snaps.shift()! : { t: 0, vp: new Matrix4() };
+    s.t = t;
+    s.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    snaps.push(s);
+  });
+
+  /** Aspect and focus shift of `cam` for the current target (or the given aspect). */
+  const fit = (cam: PerspectiveCamera, aspect?: number) => {
+    if (aspect === undefined) {
+      const target = getTarget();
+      aspect = target.width / Math.max(1, target.height);
+    }
+    cam.aspect = aspect;
     cam.updateProjectionMatrix();
     const f = world.focus;
     if (f && o.view) {
@@ -287,6 +421,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   // Warm-up compiles the world's programs before its first frame (gfx.compile).
   const unregister = gfx.compiler(() => {
     lights.update(gfx.renderer, origin); // builds the environment now rather than in the first frame
+    for (const set of sets) set.bake(gfx.renderer);
     for (const [sc, cam] of [[scene, camera] as const, ...layers.map((l) => [l.scene, l.camera] as const)]) {
       encoder?.prepare(sc);
       // three compiles every material under the scene, hidden objects included
@@ -307,6 +442,9 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     draw() {
       syncCamera();
       const target = getTarget();
+      vpDraw.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      let jitter = false;
+      for (const wants of jitterWanted) jitter ||= wants();
       for (const l of layers) {
         const c = l.camera;
         c.position.copy(camera.position);
@@ -328,11 +466,25 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
             lights.directional[0],
           );
         }
+        for (const set of sets) set.bake(gfx.renderer); // impostor atlases not baked yet (normally warm-up did it)
         if (sets.length) {
           gfx.profiler.push('world:cull');
           for (const set of sets) set.prepare(cameraOf(set.root), target.height);
           gfx.profiler.pop();
         }
+        // TAA: shift the projection by this frame's sub-pixel jitter (after shadows and culling,
+        // which must not see it: cascades would re-render every frame)
+        if (jitter) {
+          clock.jitter(1, jit);
+          for (const c of [camera, ...layers.map((l) => l.camera)]) {
+            const e = c.projectionMatrix.elements;
+            e[8]! += (2 * jit.h.x) / target.width;
+            e[9]! += (2 * jit.h.y) / target.height;
+            c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+          }
+        }
+        view.proj.copy(camera.projectionMatrix);
+        view.invProj.copy(camera.projectionMatrixInverse);
         const order = [...layers.map((l) => [l.scene, l.camera] as const), [scene, camera] as const];
         order.forEach(([sc, cam], i) => {
           const first = i === 0;
@@ -342,8 +494,18 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
             gfx.draw(sc, cam, target, first ? { color: clear, label: 'world' } : { clear: false, label: 'world' });
           }
         });
-        // passes reconstruct render-space positions
-        if (shifted.length) invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+        // passes reconstruct render-space positions (from the depth as drawn: jitter included)
+        if (shifted.length || jitter) invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+        // Reprojection for temporal passes and TAA, in world space, between the frames without their
+        // jitter: histories hold pixel centres, so a still camera maps every pixel onto itself (with the
+        // jitter in it, the history would be resampled a fraction of a pixel off every frame and blur).
+        vpDrawInv.copy(vpDraw).invert();
+        if (prevFrame === clock.frame - 1) view.reproj.multiplyMatrices(vpPrev, vpDrawInv);
+        else view.reproj.identity();
+        vpPrev.copy(vpDraw);
+        prevFrame = clock.frame;
+        view.depth = target.depthTexture;
+        view.frame = clock.frame;
         for (const p of passes) {
           const u = p.uniforms;
           u.tScene!.value = target.texture;
@@ -390,7 +552,8 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     pass(fragment, uniforms = {}, options) {
       const p = gfx.pass(
         fragment,
-        { tScene: null, tDepth: null, uInvViewProj: invViewProj, uCamPos: new Vector3(), uNear: camera.near, uFar: camera.far, ...uniforms },
+        // uReproj: a temporal pass reprojects its history with it (gfx.ts)
+        { tScene: null, tDepth: null, uInvViewProj: invViewProj, uCamPos: new Vector3(), uNear: camera.near, uFar: camera.far, uReproj: view.reproj, ...uniforms },
         options,
       );
       passes.add(p);
@@ -400,6 +563,40 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
         dispose();
       };
       return p;
+    },
+    volume(vo = {}) {
+      const params: Volume['params'] = {
+        density: vo.density ?? 0.02,
+        anisotropy: vo.anisotropy ?? 0.6,
+        steps: vo.steps ?? 32,
+        maxDistance: vo.maxDistance ?? null,
+        height: vo.height ?? 0,
+        falloff: vo.falloff ?? 0,
+        tint: vo.tint ?? [1, 1, 1],
+      };
+      const tint = new Vector3();
+      const p = world.pass(
+        volumeFrag,
+        { ...shared, uDensity: 0, uAnisotropy: 0, uSteps: 32, uMaxDist: 100, uHeight: 0, uFalloff: 0, uTint: tint },
+        { blend: 'add', temporal: { scale: vo.scale ?? 0.5, clamp: 1.5, frames: 8 }, label: 'volume' },
+      );
+      const u = p.uniforms;
+      return {
+        params,
+        render(target) {
+          u.uDensity!.value = params.density;
+          u.uAnisotropy!.value = Math.max(-0.95, Math.min(0.95, params.anisotropy));
+          u.uSteps!.value = Math.max(1, Math.min(128, Math.round(params.steps)));
+          u.uMaxDist!.value = params.maxDistance ?? camera.far;
+          u.uHeight!.value = params.height - origin.y; // render space
+          u.uFalloff!.value = params.falloff;
+          tint.set(...params.tint);
+          p.render(target);
+        },
+        dispose() {
+          p.dispose();
+        },
+      };
     },
     project(p, out = new Vector3()) {
       syncCamera();
@@ -434,6 +631,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       camera.up.set(Math.sin(pose.roll), Math.cos(pose.roll), 0);
       camera.lookAt(look);
       camera.fov = pose.fov;
+      view.lookDist = camera.position.distanceTo(look);
     },
     rig(s, base, keys, drift = 0) {
       rigPose(s, base, keys, camera.fov, rigOut);
@@ -447,9 +645,12 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       camera.up.set(Math.sin(rigOut.roll), Math.cos(rigOut.roll), 0);
       camera.lookAt(rigOut.look);
       camera.fov = rigOut.fov;
+      view.lookDist = camera.position.distanceTo(rigOut.look);
     },
     dispose() {
       unregister();
+      unTick();
+      jitterWanted.clear();
       canvas.removeEventListener('webglcontextrestored', onRestored);
       shadow?.dispose();
       shadow = null;

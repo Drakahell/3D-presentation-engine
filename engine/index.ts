@@ -50,6 +50,7 @@ export type {
   Vec2,
 } from './fx/handoff';
 export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Transient, Uniforms } from './gfx/gfx';
+export type { TemporalClock, TemporalOptions } from './gfx/temporal';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
 export {
   createWorld,
@@ -59,10 +60,13 @@ export {
   type TextureOptions,
   type Vec3,
   type World,
+  type Volume,
+  type VolumeOptions,
   type WorldLayer,
   type WorldOptions,
 } from './gfx/world';
 export type { InstanceBuffers, InstanceSet, InstanceSetOptions, InstanceStats, InstanceWrite, LodLevel, Quat } from './world/instances';
+export type { ImpostorOptions } from './world/impostor';
 export type { RigKey, RigPose } from './world/rig';
 export { track, type TrackKey, type TrackPose } from './world/tracks';
 export {

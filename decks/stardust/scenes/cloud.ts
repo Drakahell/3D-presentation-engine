@@ -20,7 +20,9 @@ export const cloud: SceneDef = {
     'Облако неоднородно. Где газ гуще, собственная гравитация побеждает: сгусток начинает сжиматься и нагреваться. Так начинается звезда.',
   ],
   create({ gfx, fx, text, post }) {
-    const bg = stagePass(gfx, fx, frag, { uIn: 0, uClump: 0 });
+    // The raymarch is the deck's heaviest pass: a quarter of the pixels per frame, accumulated
+    // over frames at full resolution (each pixel gets its own exact sample every 4th frame).
+    const bg = stagePass(gfx, fx, frag, { uIn: 0, uClump: 0 }, { temporal: { scale: 0.5, clamp: 1.5, frames: 4 }, label: 'cloud' });
     const chain = post.chain('deep', { bloom: { strength: 0.4 } });
     const ts = typesetter(text);
     ts.header(2, 'колыбель', 'Облака газа и пыли');

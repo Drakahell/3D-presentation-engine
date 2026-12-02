@@ -39,6 +39,13 @@ uniform sampler2D tNormalMap;
 #ifdef USE_EMISSIVEMAP
 uniform sampler2D tEmissiveMap;
 #endif
+#ifdef INSTANCE_IMPOSTOR
+uniform sampler2D tImpostorAlbedo; // premultiplied albedo, coverage
+uniform sampler2D tImpostorNormal; // object-space normal * .5 + .5, premultiplied
+in vec2 vImpUv[4];
+flat in vec4 vImpW;
+flat in vec3 vImpX, vImpY, vImpZ;
+#endif
 
 out vec4 o;
 
@@ -87,6 +94,20 @@ void main() {
 #endif
 #ifdef USE_EMISSIVEMAP
   s.emission *= texture(tEmissiveMap, vUv).rgb;
+#endif
+#ifdef INSTANCE_IMPOSTOR
+  // the baked views (albedo already holds the material's colour and map)
+  vec4 ia = vec4(0.);
+  vec4 inn = vec4(0.);
+  for (int k = 0; k < 4; k++) {
+    ia += texture(tImpostorAlbedo, vImpUv[k]) * vImpW[k];
+    inn += texture(tImpostorNormal, vImpUv[k]) * vImpW[k];
+  }
+  if (ia.a < .5) discard;
+  s.albedo = ia.rgb / ia.a;
+  s.alpha = uOpacity; // maps were read at the quad's uv: not this surface's
+  s.normal = normalize(mat3(vImpX, vImpY, vImpZ) * (inn.xyz / max(inn.a, 1e-3) * 2. - 1.));
+  s.geometric = s.normal;
 #endif
 #ifdef INSTANCE_POINTS
   // the last LOD level: a round dot lit like the side of a sphere facing the eye

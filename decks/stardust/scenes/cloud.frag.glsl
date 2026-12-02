@@ -1,11 +1,14 @@
 // Cloud: a raymarched molecular cloud — dark dust, glowing hydrogen, a young
 // star lighting it from inside, and (uClump) collapsing knots that warm up.
-// Cost scales with uDetail (s.quality).
+// Cost scales with uDetail (s.quality). Drawn as a temporal pass (cloud.ts):
+// uFrame moves the march's start offset every frame so the history averages
+// the step noise away.
 #include "../lib/space.glsl"
 
 uniform float uIn;
 uniform float uClump;
 uniform float uDetail;
+uniform float uFrame;
 
 const vec3 STAR = vec3(.75, .18, 1.6);
 
@@ -19,7 +22,7 @@ void main() {
   int steps = int(mix(22., 48., uDetail));
   float len = 4.2;
   float dt = len / float(steps);
-  float t = .3 + dt * hash12(gl_FragCoord.xy + fract(tt) * 61.);
+  float t = .3 + dt * hash12(gl_FragCoord.xy + fract(tt + uFrame * .618034) * 61.);
   vec3 acc = vec3(0.);
   float T = 1.;
   float Tstar = 1.;

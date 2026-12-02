@@ -2,8 +2,13 @@
 // `chain.input` (half float) and `chain.render(out)` turns it into the
 // display-referred frame every scene delivers:
 //
-//   bloom pyramid -> CA -> bloom + halation -> exposure, white balance
+//   [world stages] -> bloom pyramid -> CA -> bloom + halation -> exposure, white balance
 //   -> tonemap (agx / aces / soft / none) -> grade -> 3D LUT -> vignette -> grain -> fade
+//
+// World stages (a chain made with `{ world }`; they read its depth and camera):
+//   ambient occlusion (GTAO, half resolution) -> depth of field -> TAA (the world
+//   draws jittered; engine/gfx/temporal.ts) -> camera motion blur.
+// Each is off at its zero value and costs nothing then.
 //
 // Nothing is forced on a deck: a chain starts neutral (AgX only) and presets
 // are the deck's own. `chain.params` is a plain object to animate per frame.
@@ -15,13 +20,22 @@
 // `input` and the bloom pyramid are transient (gfx.ts: frame resources): write
 // `input` in full each frame before blending into it. A scene that builds on
 // last frame's input (feedback) asks for `{ persistent: true }`.
-import { Vector2, Vector3, Vector4 } from 'three';
+import { Matrix4, Vector2, Vector3, Vector4 } from 'three';
 import { parseColor, type ColorLike, type Rgb } from '../core/color';
-import type { Gfx, RenderTarget, TargetOptions } from './gfx';
+import type { Gfx, RenderTarget, TargetOptions, Transient } from './gfx';
 import { identityLut, type Lut } from './lut';
 import bloomDownFrag from './shaders/post/bloom-down.glsl';
 import bloomUpFrag from './shaders/post/bloom-up.glsl';
 import compositeFrag from './shaders/post/composite.glsl';
+import dofCocFrag from './shaders/post/dof-coc.glsl';
+import dofGatherFrag from './shaders/post/dof-gather.glsl';
+import dofMergeFrag from './shaders/post/dof-merge.glsl';
+import gtaoApplyFrag from './shaders/post/gtao-apply.glsl';
+import gtaoBlurFrag from './shaders/post/gtao-blur.glsl';
+import gtaoFrag from './shaders/post/gtao.glsl';
+import mbFrag from './shaders/post/mb.glsl';
+import { createHistory, type History } from './temporal';
+import { worldView, type World } from './world';
 
 type Rgb3 = number | readonly [number, number, number];
 
@@ -52,6 +66,35 @@ export interface PostParams {
   /** amount ~0.02..0.08; size in canvas pixels. */
   grain: { amount: number; size: number };
   fade: { amount: number; color: ColorLike };
+  /**
+   * Temporal antialiasing of the world (needs `world`): the world draws with a
+   * sub-pixel jitter and the chain resolves it against a reprojected history.
+   * Smooths what MSAA cannot: shader noise, specular, thin lines, sub-pixel
+   * points. clamp: history clip in standard deviations (lower = less ghosting,
+   * more flicker; a clipped history smooths away highlights thinner than a
+   * pixel); 0 = no clip, a linear running mean that keeps them, for held shots
+   * where nothing moves on its own (moving objects ghost); frames: history length;
+   * still: in held shots, where the camera did not move, a clip this many times
+   * wider and a linear blend (1 = off; ~6 keeps sub-pixel highlights of static
+   * scenery, but what changes on its own under a still camera ghosts more).
+   */
+  taa: { on: boolean; clamp: number; frames: number; still: number };
+  /** Ambient occlusion from the world's depth (needs `world`). strength 0..1 (0 = off); radius in world units. */
+  ao: { strength: number; radius: number };
+  /**
+   * Depth of field (needs `world`). aperture: blur of infinity, fraction of the
+   * frame height (0 = off); focus: distance in world units (null = the camera's
+   * look target from shots / rig); maxBlur caps the blur (fraction of the
+   * height); samples 8..48.
+   */
+  dof: { aperture: number; focus: number | null; maxBlur: number; samples: number };
+  /**
+   * Camera motion blur (needs `world`). shutter: exposure in 60 Hz frames
+   * (0.5 = a 180° shutter; 0 = off) of the camera's motion over the last logic
+   * step, so it does not depend on the display's frame rate; maxLength caps the
+   * streak (fraction of the height); samples 4..32.
+   */
+  motionBlur: { shutter: number; samples: number; maxLength: number };
 }
 
 /** Any subset of the params, nested objects merged key by key. */
@@ -72,6 +115,11 @@ export interface PostChain {
 export interface ChainOptions {
   /** `input` keeps its content between frames (a target of the chain's own, parked with its scene). Default false. */
   persistent?: boolean;
+  /**
+   * The world whose image `input` holds: enables the world stages (taa, ao, dof,
+   * motionBlur), which read its depth and camera. Draw it in the same frame, before `render`.
+   */
+  world?: World;
 }
 
 export interface Post {
@@ -109,6 +157,10 @@ export function defaultPostParams(): PostParams {
     vignette: { amount: 0, softness: 0.6, roundness: 0.5 },
     grain: { amount: 0, size: 1.5 },
     fade: { amount: 0, color: '#000000' },
+    taa: { on: false, clamp: 1.25, frames: 10, still: 1 },
+    ao: { strength: 0, radius: 0.5 },
+    dof: { aperture: 0, focus: null, maxBlur: 0.02, samples: 24 },
+    motionBlur: { shutter: 0, samples: 12, maxLength: 0.06 },
   };
 }
 
@@ -173,6 +225,17 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
     uFade: new Vector4(),
   }, { label: 'composite' });
   const cu = comp.uniforms;
+  // world stages: shared programs, uniforms set per render
+  const gtao = gfx.pass(gtaoFrag, { tDepth: null, uInvProj: new Matrix4(), uProjScale: 1, uRadius: 0.5, uFrame: 0 }, { label: 'ao' });
+  const gtaoBlur = gfx.pass(gtaoBlurFrag, { tAo: null }, { label: 'ao.blur' });
+  const gtaoApply = gfx.pass(gtaoApplyFrag, { tSrc: null, tAo: null, tDepth: null, uInvProj: new Matrix4(), uStrength: 1 }, { label: 'ao.apply' });
+  const dofCoc = gfx.pass(dofCocFrag, { tSrc: null, tDepth: null, uInvProj: new Matrix4(), uFocus: 10, uAperture: 0, uMaxCoc: 1 }, { label: 'dof.coc' });
+  const dofGather = gfx.pass(dofGatherFrag, { tCoc: null, uMaxCoc: 1, uSamples: 24, uFrame: 0 }, { label: 'dof.gather' });
+  const dofMerge = gfx.pass(dofMergeFrag, { tSrc: null, tBlur: null }, { label: 'dof.merge' });
+  const mb = gfx.pass(mbFrag, { tSrc: null, tDepth: null, uShutter: new Matrix4(), uSamples: 12, uMaxLen: 0.06, uFrame: 0 }, { label: 'mb' });
+  const shutter = new Matrix4();
+  const jit = { cell: new Vector2(), h: new Vector2() };
+  const taaJit = new Vector2();
   let time = 0;
   const halationColor = colorCache();
   const fadeColor = colorCache();
@@ -233,6 +296,104 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
     comp.render(out);
   }
 
+  /** AO -> DOF -> TAA -> motion blur for one chain; render() returns where the image ends up. */
+  function worldStages(owner: Gfx, world: World, p: PostParams) {
+    const wv = worldView(world);
+    const unlink = wv.link(() => p.taa.on);
+    let history: History | null = null;
+    const work = [owner.transient({ type: 'half' }), owner.transient({ type: 'half' })];
+    const half = (): Transient => owner.transient({ type: 'half', scale: 0.5 });
+    const aoRaw = half();
+    const aoBlur = half();
+    const coc = owner.transient({ type: 'half', scale: 0.5, mips: true }); // the gather reads coarser levels
+    const blur = half();
+    /** A work target other than `busy`. */
+    const next = (busy: RenderTarget) => (work[0]!.target === busy ? work[1]! : work[0]!).target;
+    return {
+      render(src: RenderTarget): RenderTarget {
+        const clock = gfx.temporal;
+        const depth = wv.depth;
+        // the world was not drawn this frame: its depth target holds another scene's pixels
+        if (!depth || wv.frame !== clock.frame) return src;
+        let cur = src;
+        const H = src.height;
+        // noise of AO and DOF moves every frame only when TAA averages it; still otherwise (no flicker)
+        const seed = p.taa.on ? clock.index : 0;
+        if (p.ao.strength > 0) {
+          const raw = aoRaw.target;
+          const g = gtao.uniforms;
+          g.tDepth!.value = depth;
+          (g.uInvProj!.value as Matrix4).copy(wv.invProj);
+          g.uProjScale!.value = wv.proj.elements[5]! * 0.5 * raw.height;
+          g.uRadius!.value = p.ao.radius;
+          g.uFrame!.value = seed;
+          gtao.render(raw);
+          gtaoBlur.uniforms.tAo!.value = raw.texture;
+          gtaoBlur.render(aoBlur.target);
+          const a = gtaoApply.uniforms;
+          a.tSrc!.value = cur.texture;
+          a.tAo!.value = aoBlur.target.texture;
+          a.tDepth!.value = depth;
+          (a.uInvProj!.value as Matrix4).copy(wv.invProj);
+          a.uStrength!.value = Math.min(1, p.ao.strength);
+          const dst = next(cur);
+          gtaoApply.render(dst);
+          cur = dst;
+        }
+        if (p.dof.aperture > 0) {
+          const halfH = H * 0.5;
+          const maxCoc = Math.max(0.5, p.dof.maxBlur * halfH);
+          const c = dofCoc.uniforms;
+          c.tSrc!.value = cur.texture;
+          c.tDepth!.value = depth;
+          (c.uInvProj!.value as Matrix4).copy(wv.invProj);
+          c.uFocus!.value = p.dof.focus ?? wv.lookDist ?? 10;
+          c.uAperture!.value = p.dof.aperture * halfH;
+          c.uMaxCoc!.value = maxCoc;
+          dofCoc.render(coc.target);
+          const gu = dofGather.uniforms;
+          gu.tCoc!.value = coc.target.texture;
+          gu.uMaxCoc!.value = maxCoc;
+          gu.uSamples!.value = Math.max(4, Math.min(48, Math.round(p.dof.samples)));
+          gu.uFrame!.value = seed;
+          dofGather.render(blur.target);
+          const m = dofMerge.uniforms;
+          m.tSrc!.value = cur.texture;
+          m.tBlur!.value = blur.target.texture;
+          const dst = next(cur);
+          dofMerge.render(dst);
+          cur = dst;
+        }
+        // TAA after AO and DOF: their per-frame noise (slice angles, spiral rotation) averages out in
+        // the history; motion blur after it, with a fixed pattern (a moving one would flicker)
+        if (p.taa.on) {
+          history ??= createHistory(gfx, owner, 'taa');
+          clock.jitter(1, jit);
+          taaJit.set(0.5 + jit.h.x, 0.5 + jit.h.y);
+          cur = history.resolve({ samples: cur.texture, n: 1, jit: taaJit, depth, reproj: wv.reproj, clamp: p.taa.clamp, frames: p.taa.frames, still: p.taa.still });
+        }
+        if (p.motionBlur.shutter > 0 && wv.motion(p.motionBlur.shutter / 60, shutter)) {
+          const u = mb.uniforms;
+          u.tSrc!.value = cur.texture;
+          u.tDepth!.value = depth;
+          (u.uShutter!.value as Matrix4).copy(shutter);
+          u.uSamples!.value = Math.max(2, Math.min(32, Math.round(p.motionBlur.samples)));
+          u.uMaxLen!.value = p.motionBlur.maxLength;
+          u.uFrame!.value = 0;
+          const dst = next(cur);
+          mb.render(dst);
+          cur = dst;
+        }
+        return cur;
+      },
+      dispose() {
+        unlink();
+        history?.dispose();
+        for (const t of [...work, aoRaw, aoBlur, coc, blur]) t.dispose();
+      },
+    };
+  }
+
   return {
     scoped(owner: Gfx) {
       const live = new Set<PostChain>();
@@ -251,6 +412,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
           // The pyramid is rebuilt from the input every frame: always transient.
           const levels = Array.from({ length: LEVELS }, (_, i) => owner.transient({ type: 'half', scale: 0.5 ** (i + 1) }));
           const pyramid: RenderTarget[] = [];
+          const stages = options.world ? worldStages(owner, options.world, params) : null;
           const chain: PostChain = {
             params,
             get input() {
@@ -261,6 +423,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
             },
             render(out, src = chain.input) {
               gfx.profiler.push('post');
+              if (stages) src = stages.render(src);
               const useBloom = params.bloom.strength > 0 || params.halation.amount > 0;
               // Without bloom only the first level is touched: composite samples it (weight 0), so clear it.
               for (let i = 0; i < (useBloom ? LEVELS : 1); i++) pyramid[i] = levels[i]!.target;
@@ -274,6 +437,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
               if (own) owner.free(own);
               lease?.dispose();
               for (const l of levels) l.dispose();
+              stages?.dispose();
             },
           };
           live.add(chain);
@@ -288,6 +452,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
       down.dispose();
       up.dispose();
       comp.dispose();
+      for (const x of [gtao, gtaoBlur, gtaoApply, dofCoc, dofGather, dofMerge, mb]) x.dispose();
       placeholder.dispose();
     },
   };

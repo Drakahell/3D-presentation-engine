@@ -1,0 +1,6 @@
+{
+  "size": [960, 540],
+  "min": 35,
+  "movingMin": 35,
+  "frames": ["cloud/1", "cloud/2@1", "cloud/3", "scale>cloud@0.45", "cloud>protostar@0.4"]
+}

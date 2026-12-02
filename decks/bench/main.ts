@@ -9,10 +9,14 @@
 //   pbr        the same on engine materials and lights; a rock field with shadow cascades; materials
 //   glass      2 000 overlapping translucent panes
 //   text3d     200 world-space text blocks
+//   optics     post v2 on a world: TAA + GTAO, depth of field, camera motion blur
+//   impostors  the rock belt on engine materials: far mesh level vs octahedral impostors
 import { createDeck } from '@engine';
 import { glass } from './scenes/glass';
+import { impostors } from './scenes/impostors';
 import { instances } from './scenes/instances';
 import { lights } from './scenes/lights';
+import { optics } from './scenes/optics';
 import { particles } from './scenes/particles';
 import { pbr } from './scenes/pbr';
 import { space } from './scenes/space';
@@ -22,7 +26,7 @@ import { world } from './scenes/world';
 await createDeck({
   canvas: document.getElementById('stage') as HTMLCanvasElement,
   title: 'Bench',
-  scenes: [instances, particles, space, world, lights, pbr, glass, text3d],
+  scenes: [instances, particles, space, world, lights, pbr, glass, text3d, optics, impostors],
   audio: false,
   ui: { presenter: false },
   post: {

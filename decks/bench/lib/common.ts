@@ -1,7 +1,7 @@
 // Shared pieces of the stress scenes: a cheap lit material for instanced and
 // plain meshes (one directional light + ambient, linear HDR out), deterministic
 // placement, a scene shell (world + post chain + caption) and disposal.
-import { createWorld, type RenderTarget, type SceneContext, type SceneState, type World } from '@engine';
+import { createWorld, type PostChain, type PostPreset, type RenderTarget, type SceneContext, type SceneState, type World } from '@engine';
 import { GLSL3, type Mesh, type Object3D, RawShaderMaterial, Vector3 } from 'three';
 
 const VERT = `precision highp float;
@@ -102,16 +102,26 @@ export interface Shell {
   dispose(): void;
 }
 
+export interface ShellOptions {
+  /** Post params over the 'bench' preset; the chain knows the world (taa, ao, dof, motion blur). */
+  post?: PostPreset;
+  msaaEncode?: boolean;
+  /** Draws over the HDR image before the chain (volumes, glows). */
+  over?: (input: RenderTarget) => void;
+  far?: number;
+}
+
 /** A 3D stress scene: world (HDR MSAA x4) + 'bench' post chain + a small caption per beat. */
-export function shell(ctx: SceneContext, captions: readonly string[], fov = 50): Shell {
-  const world = createWorld(ctx.gfx, { fov, far: 5000, view: ctx.view, background: [0.004, 0.006, 0.012, 1] });
-  const chain = ctx.post.chain('bench');
+export function shell(ctx: SceneContext, captions: readonly string[], fov = 50, so: ShellOptions = {}): Shell & { chain: PostChain } {
+  const world = createWorld(ctx.gfx, { fov, far: so.far ?? 5000, view: ctx.view, background: [0.004, 0.006, 0.012, 1], msaaEncode: so.msaaEncode });
+  const chain = so.post ? ctx.post.chain('bench', so.post, { world }) : ctx.post.chain('bench');
   const blocks = captions.map((c) =>
     ctx.text.block(c, { font: 'mono', size: 22, x: 60, y: 1020, anchor: [0, 1], color: '#9fb0d0' }),
   );
   let beat = 0;
   return {
     world,
+    chain,
     sync(s, mats) {
       beat = s.beat;
       for (const m of mats) {
@@ -122,6 +132,7 @@ export function shell(ctx: SceneContext, captions: readonly string[], fov = 50):
     render(out) {
       world.draw();
       ctx.gfx.copy(world.target, chain.input);
+      so.over?.(chain.input);
       chain.render(out);
       const b = blocks[Math.min(beat, blocks.length - 1)];
       if (b) ctx.text.draw(out, b);

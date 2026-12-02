@@ -23,6 +23,30 @@
       "frames": 30,
       "section": "world:shadow",
       "expect": "every"
+    },
+    {
+      "name": "static shadow under TAA (the projection is jittered every frame, the camera moves)",
+      "at": "optics/1@0.5",
+      "step": 0.1,
+      "frames": 30,
+      "section": "world:shadow",
+      "expect": "none"
+    },
+    {
+      "name": "TAA resolves every frame",
+      "at": "optics/1@0.5",
+      "step": 0.1,
+      "frames": 30,
+      "section": "taa",
+      "expect": "every"
+    },
+    {
+      "name": "volumetric light: a temporal pass every frame",
+      "at": "optics/3@1",
+      "step": 0.1,
+      "frames": 30,
+      "section": "volume",
+      "expect": "every"
     }
   ]
 }

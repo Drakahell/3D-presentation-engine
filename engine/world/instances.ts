@@ -43,16 +43,25 @@ import {
   type Material,
   type OrthographicCamera,
   type ShaderMaterial,
+  type WebGLRenderer,
 } from 'three';
 import { buildGrid, type ChunkGrid } from './grid';
+import { createImpostorAtlas, type ImpostorAtlas, type ImpostorOptions } from './impostor';
 import { DECIDE, FADE_SHIFT, ID_MASK, levelRange, lodBands, MAX_BANDS, type LodBands } from './lod';
 
 export type Vec3 = readonly [number, number, number];
 export type Quat = readonly [number, number, number, number];
 
 export interface LodLevel {
-  /** Mesh geometry, or 'points': one GL point per instance (the material gets INSTANCE_POINTS defined). */
-  geometry: BufferGeometry | 'points';
+  /**
+   * Mesh geometry; 'points': one GL point per instance (the material gets
+   * INSTANCE_POINTS defined); 'impostor': one camera-facing quad per instance
+   * textured from views of `impostor.source` baked at warm-up (engine
+   * materials only; engine/world/impostor.ts).
+   */
+  geometry: BufferGeometry | 'points' | 'impostor';
+  /** For 'impostor': the mesh to bake (default: the first level's) and the atlas layout. */
+  impostor?: ImpostorOptions & { source?: BufferGeometry };
   /** Switch to this level when the projected radius drops below this many pixels (every level but the first). */
   below?: number;
   /** Material of this level (default: the set's; for 'points' a copy of it with INSTANCE_POINTS, sharing its uniforms). */
@@ -157,6 +166,8 @@ export interface InstanceSet {
   prepare(camera: Camera, height: number): void;
   /** The GPU copy is gone (context restored): upload everything on the next draw (world does this). */
   restore(): void;
+  /** Bake the impostor atlases that are not baked yet (world.draw and warm-up do this). */
+  bake(renderer: WebGLRenderer): void;
   dispose(): void;
 }
 
@@ -188,6 +199,8 @@ function firstBelow(r: Float32Array, a: number, b: number, x: number): number {
   return a;
 }
 const TEX_WIDTH = 2048;
+/** Impostor views frame the bounding sphere with this much room. */
+const IMPOSTOR_MARGIN = 1.02;
 
 export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number): InstanceSet {
   const capacity = Math.max(0, Math.floor(o.count));
@@ -244,7 +257,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
   let baseRadius = o.radius ?? 0;
   if (o.radius === undefined) {
     for (const l of levelDefs) {
-      if (l.geometry === 'points') continue;
+      if (typeof l.geometry === 'string') continue;
       l.geometry.computeBoundingSphere();
       const s = l.geometry.boundingSphere!;
       baseRadius = Math.max(baseRadius, s.center.length() + s.radius);
@@ -293,6 +306,10 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     u.uInstanceHi ??= { value: new Float32Array(MAX_BANDS) };
     u.uInstanceLo ??= { value: new Float32Array(MAX_BANDS) };
     u.uInstanceSteps ??= { value: new Float32Array(MAX_BANDS) };
+    u.tImpostorAlbedo ??= { value: null };
+    u.tImpostorNormal ??= { value: null };
+    u.uImpostorViews ??= { value: 8 };
+    u.uImpostorRadius ??= { value: 1 };
     if (nGroups) u.uInstanceGroups ??= { value: [] };
   };
   const bandHi = new Float32Array(MAX_BANDS);
@@ -319,9 +336,19 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     u.uInstanceLo!.value = bandLo;
     u.uInstanceSteps!.value = bandSteps;
     if (nGroups) u.uInstanceGroups!.value = groupList;
+    const atlas = atlases[level];
+    if (atlas) {
+      u.tImpostorAlbedo!.value = atlas.albedo;
+      u.tImpostorNormal!.value = atlas.normal;
+      u.uImpostorViews!.value = atlas.views;
+      u.uImpostorRadius!.value = baseRadius * IMPOSTOR_MARGIN;
+    }
     m.uniformsNeedUpdate = true;
   };
 
+  /** Per level: its impostor atlas, or null. */
+  const atlases: (ImpostorAtlas | null)[] = levelDefs.map((d) => (d.geometry === 'impostor' ? createImpostorAtlas(d.impostor) : null));
+  const firstMesh = levelDefs.find((d) => typeof d.geometry !== 'string')?.geometry as BufferGeometry | undefined;
   const root = new Group();
   root.name = name;
   if (o.origin) root.position.set(...o.origin);
@@ -336,6 +363,12 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     const geo = new InstancedBufferGeometry();
     if (def.geometry === 'points') {
       geo.setAttribute('position', new BufferAttribute(new Float32Array(3), 3));
+    } else if (def.geometry === 'impostor') {
+      // a unit quad facing +z; the vertex shader turns it to the eye
+      geo.setAttribute('position', new BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3));
+      geo.setAttribute('normal', new BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+      geo.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), 2));
+      geo.setIndex([0, 1, 2, 0, 2, 3]);
     } else {
       const src = def.geometry;
       geo.index = src.index;
@@ -349,9 +382,10 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     geo.instanceCount = 0;
     geo.boundingSphere = new Sphere(new Vector3(), Infinity);
     let mat = def.material;
-    if (!mat && def.geometry === 'points') {
+    if (!mat && (def.geometry === 'points' || def.geometry === 'impostor')) {
+      prepareMaterial(o.material); // the uniforms the copy shares
       mat = o.material.clone();
-      mat.defines = { ...mat.defines, INSTANCE_POINTS: '' };
+      mat.defines = { ...mat.defines, [def.geometry === 'points' ? 'INSTANCE_POINTS' : 'INSTANCE_IMPOSTOR']: '' };
       mat.uniforms = o.material.uniforms; // one set of values: updating the set's material updates its points too
       owned.push(mat);
     }
@@ -447,6 +481,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     },
     set castShadow(on: boolean) {
       castShadow = on;
+      // impostors cast as quads turned to the light, cut out by the atlas
       for (const l of levels) l.obj.castShadow = on && !(l.obj as Points).isPoints;
     },
     get version() {
@@ -683,9 +718,19 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     },
     restore() {
       full = true;
+      for (const a of atlases) a?.invalidate();
+    },
+    bake(renderer) {
+      atlases.forEach((a, i) => {
+        if (!a || a.baked) return;
+        const src = levelDefs[i]!.impostor?.source ?? firstMesh;
+        if (!src) throw new Error(`instance set "${name}": an impostor level needs a mesh level or impostor.source`);
+        a.bake(renderer, src, o.material, baseRadius * IMPOSTOR_MARGIN);
+      });
     },
     dispose() {
       root.removeFromParent();
+      for (const a of atlases) a?.dispose();
       for (const l of levels) l.geo.dispose();
       for (const m of owned) m.dispose();
       tex.dispose();

@@ -90,4 +90,25 @@ float shadowFactor(vec3 pos, vec3 n, vec3 l) {
   return mix(1., s, fade * uShadowStrength);
 }
 
+/**
+ * Light reaching a point in the air (no surface: no normal offset, one
+ * hardware-filtered tap): for raymarched volumes, which take many per pixel.
+ */
+float shadowVolume(vec3 pos) {
+  if (uShadowCascades == 0) return 1.;
+  float depth = -(uShadowView * vec4(pos, 1.)).z;
+  int last = uShadowCascades - 1;
+  float end = uShadowSplits[last];
+  if (depth >= end) return 1.;
+  int c = 0;
+  if (last > 0 && depth >= uShadowSplits.x) c = 1;
+  if (last > 1 && depth >= uShadowSplits.y) c = 2;
+  vec3 q = (uShadowMatrix[c] * vec4(pos, 1.)).xyz;
+  if (q.x < 0. || q.x > 1. || q.y < 0. || q.y > 1. || q.z > 1.) return 1.;
+  float n_ = float(uShadowCascades);
+  float s = texture(tShadow, vec3((float(c) + q.x) / n_, q.y, q.z - uShadowBias[c]));
+  float fade = clamp((end - depth) / (end * .1), 0., 1.);
+  return mix(1., s, fade * uShadowStrength);
+}
+
 #endif
