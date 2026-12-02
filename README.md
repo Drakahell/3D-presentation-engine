@@ -17,6 +17,7 @@ npm run test:audio -- sandbox            # render every sound twice: no errors/N
 npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
 npm run test:passes -- bench             # render-pass counts over time: a static shadow is drawn once, cascades follow the camera
 npm run test:temporal -- stardust        # temporal passes / TAA: PSNR against a full-resolution reference (tests/temporal)
+npm run test:impostors                   # impostors vs their mesh on the bench lab: silhouette area, IoU, ghosts per size (tests/impostors)
 npm run bench -- stardust                # performance on this machine's GPU: every beat and transition (see below)
 npm run bench -- bench --sections        # the stress deck, with GPU ms per pass
 npm run bench -- stardust --check        # compare with tests/perf/stardust/<machine>@1920x1080.json (--save writes it)
@@ -270,7 +271,9 @@ update(s) { world.rig(s, { pos: [0, 400, 1500], look: [0, 0, 0] }, [{ beat: 1, p
   `world.mat`): one camera-facing quad per instance, textured from albedo and object-space normals of the
   source mesh (default: the first level's) baked from 8 x 8 directions over the sphere at warm-up. Lit at
   run time like the mesh (rotated instances and moving lights stay right); each pixel blends the four nearest
-  views where its ray meets their planes, so turning around an object morphs instead of popping. Impostors
+  views where its ray meets their planes, so turning around an object morphs instead of popping (also across
+  the border of the octahedral grid). `size` is rounded to a power of two; mip levels are built per view and
+  keep the silhouette's area at every distance (`npm run test:impostors` compares with the mesh). Impostors
   cast shadows as quads turned to the light, cut out by the atlas. Custom vertex/surface hooks are not
   baked. Bench `impostors` (70 000 rocks, RTX 5060, 1080p): 2.3 ms GPU with impostors as the far level
   instead of 3.6 ms with the 80-triangle mesh.

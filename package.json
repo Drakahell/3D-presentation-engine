@@ -13,6 +13,7 @@
     "test:show": "node tools/show-test.mjs",
     "test:passes": "node tools/passes-test.mjs",
     "test:temporal": "node tools/temporal-check.mjs",
+    "test:impostors": "node tools/impostor-check.mjs",
     "bench": "node tools/bench.mjs"
   },
   "dependencies": {

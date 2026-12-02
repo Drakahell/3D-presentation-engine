@@ -42,7 +42,11 @@ uniform sampler2D tEmissiveMap;
 #ifdef INSTANCE_IMPOSTOR
 uniform sampler2D tImpostorAlbedo; // premultiplied albedo, coverage
 uniform sampler2D tImpostorNormal; // object-space normal * .5 + .5, premultiplied
+uniform float uImpostorViews;
+uniform float uImpostorSize; // texels per view at level 0
+uniform float uImpostorMaxLod; // the last mip level (4 x 4 texels per view)
 in vec2 vImpUv[4];
+flat in vec4 vImpCell01, vImpCell23;
 flat in vec4 vImpW;
 flat in vec3 vImpX, vImpY, vImpZ;
 #endif
@@ -100,9 +104,20 @@ void main() {
   vec4 ia = vec4(0.);
   vec4 inn = vec4(0.);
   for (int k = 0; k < 4; k++) {
-    ia += texture(tImpostorAlbedo, vImpUv[k]) * vImpW[k];
-    inn += texture(tImpostorNormal, vImpUv[k]) * vImpW[k];
+    vec2 l = vImpUv[k];
+    vec2 cell = k == 0 ? vImpCell01.xy : k == 1 ? vImpCell01.zw : k == 2 ? vImpCell23.xy : vImpCell23.zw;
+    // explicit LOD: the clamp below would flatten the derivatives at the cell edge
+    vec2 dx = dFdx(l) * uImpostorSize, dy = dFdy(l) * uImpostorSize;
+    float lod = clamp(.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)), 0., uImpostorMaxLod);
+    // half a texel of the coarser level read: trilinear filtering stays in this view
+    float h = .5 * exp2(ceil(lod)) / uImpostorSize;
+    vec2 uv = (cell + clamp(l, h, 1. - h)) / uImpostorViews;
+    // a ray that leaves the view's frame misses what the view holds: empty
+    float wk = all(greaterThanEqual(l, vec2(0.))) && all(lessThanEqual(l, vec2(1.))) ? vImpW[k] : 0.;
+    ia += textureLod(tImpostorAlbedo, uv, lod) * wk;
+    inn += textureLod(tImpostorNormal, uv, lod) * wk;
   }
+  // coverage of the four views; the mip levels keep their area under this test
   if (ia.a < .5) discard;
   s.albedo = ia.rgb / ia.a;
   s.alpha = uOpacity; // maps were read at the quad's uv: not this surface's

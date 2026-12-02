@@ -109,11 +109,15 @@ export interface ShellOptions {
   /** Draws over the HDR image before the chain (volumes, glows). */
   over?: (input: RenderTarget) => void;
   far?: number;
+  /** MSAA samples of the world (default 4; 0 = off). */
+  samples?: number;
+  /** Clear colour of the world (linear RGBA; default near-black blue). */
+  background?: [number, number, number, number];
 }
 
 /** A 3D stress scene: world (HDR MSAA x4) + 'bench' post chain + a small caption per beat. */
 export function shell(ctx: SceneContext, captions: readonly string[], fov = 50, so: ShellOptions = {}): Shell & { chain: PostChain } {
-  const world = createWorld(ctx.gfx, { fov, far: so.far ?? 5000, view: ctx.view, background: [0.004, 0.006, 0.012, 1], msaaEncode: so.msaaEncode });
+  const world = createWorld(ctx.gfx, { fov, far: so.far ?? 5000, view: ctx.view, background: so.background ?? [0.004, 0.006, 0.012, 1], msaaEncode: so.msaaEncode, samples: so.samples });
   const chain = so.post ? ctx.post.chain('bench', so.post, { world }) : ctx.post.chain('bench');
   const blocks = captions.map((c) =>
     ctx.text.block(c, { font: 'mono', size: 22, x: 60, y: 1020, anchor: [0, 1], color: '#9fb0d0' }),

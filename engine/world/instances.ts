@@ -310,6 +310,8 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     u.tImpostorNormal ??= { value: null };
     u.uImpostorViews ??= { value: 8 };
     u.uImpostorRadius ??= { value: 1 };
+    u.uImpostorSize ??= { value: 64 };
+    u.uImpostorMaxLod ??= { value: 0 };
     if (nGroups) u.uInstanceGroups ??= { value: [] };
   };
   const bandHi = new Float32Array(MAX_BANDS);
@@ -342,6 +344,8 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
       u.tImpostorNormal!.value = atlas.normal;
       u.uImpostorViews!.value = atlas.views;
       u.uImpostorRadius!.value = baseRadius * IMPOSTOR_MARGIN;
+      u.uImpostorSize!.value = atlas.size;
+      u.uImpostorMaxLod!.value = atlas.levels - 1;
     }
     m.uniformsNeedUpdate = true;
   };

@@ -16,7 +16,8 @@ precision highp int;
 #include "impostor"
 uniform float uImpostorViews;
 uniform float uImpostorRadius;
-out vec2 vImpUv[4];
+out vec2 vImpUv[4]; // where the ray meets each view, in view units (0..1: inside its frame)
+flat out vec4 vImpCell01, vImpCell23; // the four views' cells in the grid
 flat out vec4 vImpW;
 flat out vec3 vImpX, vImpY, vImpZ; // object -> render-space rotation (normals)
 
@@ -82,15 +83,29 @@ void main() {
     vec2 i0 = floor(g);
     vec2 f = g - i0;
     vImpW = vec4((1. - f.x) * (1. - f.y), f.x * (1. - f.y), (1. - f.x) * f.y, f.x * f.y);
+    vec2 cells[4];
     for (int k = 0; k < 4; k++) {
-      vec2 cell = clamp(i0 + vec2(k & 1, k >> 1), 0., N - 1.);
+      vec2 cell = i0 + vec2(k & 1, k >> 1);
+      // past the edge of the octahedral square the grid continues mirrored about
+      // the edge's midpoint (the edge is one line of directions, folded)
+      if (cell.x < 0. || cell.x > N - 1.) {
+        cell.x = clamp(cell.x, 0., N - 1.);
+        cell.y = N - 1. - cell.y;
+      }
+      if (cell.y < 0. || cell.y > N - 1.) {
+        cell.y = clamp(cell.y, 0., N - 1.);
+        cell.x = N - 1. - cell.x;
+      }
+      cells[k] = cell;
       vec3 dk = octDecode((cell + .5) / N * 2. - 1.);
       vec3 rk, uk;
       impostorBasis(dk, rk, uk);
       // where the ray along dO through this corner meets view k's plane
       vec3 qk = q - dO * dot(q, dk) / max(dot(dO, dk), .2);
-      vImpUv[k] = (vec2(dot(qk, rk), dot(qk, uk)) / (2. * R) + .5 + cell) / N;
+      vImpUv[k] = vec2(dot(qk, rk), dot(qk, uk)) / (2. * R) + .5;
     }
+    vImpCell01 = vec4(cells[0], cells[1]);
+    vImpCell23 = vec4(cells[2], cells[3]);
     p = q;
     n = dO;
   }
