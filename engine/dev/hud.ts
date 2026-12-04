@@ -3,7 +3,7 @@
 //   stats       scene / beat / time, frame and GPU ms, quality tier, targets and memory
 //   timeline    the current scene's beats; drag to scrub (seek + pause)
 //   transition  pick a neighbour pair and direction, drag q to scrub it
-//   audio       context state, rendered sounds, voices, mute
+//   audio       context state, rendered sounds, voices, mute; score clock and layers; live levels
 //   controls    pause, +1 frame, handoffs on/off, quality tier, copy the frame address
 //   profile     GPU ms per section (self / with children), draw calls, over 1 s windows
 //
@@ -48,6 +48,12 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     <div class="row dim" data-k="perf"></div>
     <div class="row dim" data-k="mem"></div>
     <div class="row dim"><span data-k="aud"></span><button data-k="mute" title="mute (M)">mute</button></div>
+    <div class="row dim" data-k="music" hidden></div>
+    <div class="row dim" data-k="lvls" hidden>
+      <select data-k="lvl" title="level: master, bus or group"></select>
+      <input type="range" data-k="lvlv" min="0" max="1.5" step="0.01" value="1">
+      <span data-k="lvlt"></span>
+    </div>
     <div class="row" data-k="trans"></div>
     <div class="bar" data-k="bar"></div>
     <div class="row">
@@ -175,6 +181,10 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   });
   el('handoff').addEventListener('click', () => deck.debug.handoff(!st.handoffs));
   el('mute').addEventListener('click', () => deck.audio.toggleMute());
+  const lvl = el('lvl') as HTMLSelectElement;
+  const lvlv = el('lvlv') as HTMLInputElement;
+  lvlv.addEventListener('input', () => void deck.audio.level(lvl.value, Number(lvlv.value)));
+  lvl.addEventListener('change', () => (lvlv.value = String(deck.audio.level(lvl.value))));
   // --- profiler: 1 s windows (restarting keeps each report cheap and current)
   let profiling = false;
   let profAt = 0;
@@ -230,6 +240,8 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   pair.addEventListener('change', release);
   tier.addEventListener('change', release);
   preset.addEventListener('change', release);
+  lvl.addEventListener('change', release);
+  lvlv.addEventListener('change', release);
 
   // --- refresh ~12 times a second
   let raf = 0;
@@ -266,6 +278,24 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       : `audio ${a.muted ? 'muted' : a.running ? 'on' : 'locked (key or click)'} · ${a.ready}/${a.total} sounds · ${a.voices} voices` +
         (a.errors.length ? ` · ${a.errors.length} errors` : '');
     el('mute').hidden = !a.enabled;
+    const mu = a.music;
+    el('music').hidden = !a.enabled || !mu;
+    if (mu) {
+      const c = mu.clock;
+      const on = mu.layers.filter((l) => l.playing).map((l) => `${l.name} ${l.level.toFixed(2)}`);
+      el('music').textContent =
+        `score ${mu.bpm.toFixed(1)} bpm ${mu.meter}/4 · ${c ? `bar ${c.bar + 1}.${c.beat + 1}` : 'stopped'}` +
+        ` · ${on.length ? on.join(' · ') : 'no layers'}${a.sceneVoices.length ? ` · voices ${a.sceneVoices.join(' ')}` : ''}`;
+    }
+    const names = Object.keys(a.levels);
+    el('lvls').hidden = !a.enabled;
+    if (lvl.options.length !== names.length) {
+      const keep = lvl.value;
+      lvl.innerHTML = names.map((n) => `<option value="${n}">${n}</option>`).join('');
+      lvl.value = names.includes(keep) ? keep : 'master';
+    }
+    if (document.activeElement !== lvlv && lvl.value) lvlv.value = String(a.levels[lvl.value] ?? 1);
+    el('lvlt').textContent = (a.levels[lvl.value] ?? 1).toFixed(2);
     el('mute').classList.toggle('on', a.muted);
     const tr = st.transition;
     el('trans').innerHTML = tr

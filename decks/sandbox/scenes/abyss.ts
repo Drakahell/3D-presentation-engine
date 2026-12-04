@@ -14,6 +14,7 @@ export const abyss: SceneDef = {
     { dur: 2.4, hold: 3 },
   ],
   audio: {
+    music: { pad: (s) => 0.5 * s.p[1]! },
     bed: [
       { use: 'air', cutoff: (s) => 900 * 2 ** (2 * s.p[1]!) },
       { use: 'hum', gain: (s) => 0.6 * s.p[2]!, cutoff: 500 },

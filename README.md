@@ -14,6 +14,8 @@ node tools/serve-dist.mjs   # serve dist/ on http://localhost:4173 to check buil
 npm run capture -- sandbox "orbits/2@1.4" "orbits>prism@0.5"   # PNGs into captures/
 npm run test:visual -- sandbox           # compare tests/visual/sandbox against baselines (--update to accept)
 npm run test:audio -- sandbox            # render every sound twice: no errors/NaN/clipping, deterministic, hashes = tests/audio/sandbox.json
+npm run test:audio -- stardust --wav score-pad+score-arp:2   # …and write captures/audio/*.wav to listen to (+ mixes, :n repeats)
+npm run test:music                       # real Web Audio in headless Edge: score clock and layers, voices, when, sync, levels
 npm run test:show -- sandbox             # dress rehearsal: presenter window, overview, auto, reduced motion, lost context, no WebGL
 npm run test:passes -- bench             # render-pass counts over time: a static shadow is drawn once, cascades follow the camera
 npm run test:temporal -- stardust        # temporal passes / TAA: PSNR against a full-resolution reference (tests/temporal)
@@ -615,18 +617,42 @@ Where sounds play:
   as the run ends instead of being lost. Going back: `reverse: 'mirror'` (default for mirrored transitions) plays it
   reversed, `'same'` forwards (default for `reverse: 'own'`), another ref or `false`.
 - **Interaction:** `ctx.audio.play('ping', { pan })` in a scene's `pointer` handler; `deck.audio.play(…)` from deck code.
+- **Animation events:** `ctx.audio.when(key, condition, sound, opts?)` from `update` plays the sound the
+  frame the condition turns true and re-arms when it turns false — `audio.when('ring', ring > 0.97, 'thud')`,
+  a beam facing the camera, a distance crossing a line. Arriving at a pose (entering, going back, a seek)
+  only notes the condition; nothing fires while the scene plays backwards unless `back: true`.
+- **Animation voices:** `ctx.audio.voice(key, 'wind', { gain, rate, pan, cutoff })` from `update` keeps a
+  looping sound whose level, pitch, pan and low-pass follow the animation; it fades out when the scene stops
+  asking. Mixed by the scene's share of the screen, like beds.
+- **Music (the score):** `audio: { score: { bpm, meter?, layers: { pad: 'score-pad', arp: { use: 'score-arp', enter: 'beat', fade?, gain? } }, default? } }`
+  — looping layers (each a whole number of bars; a warning says when one is not) on one clock. Scenes set
+  layer levels: `SceneDef.audio.music = { pad: 0.7, arp: (s) => s.p[1] }` (numbers or functions of the state:
+  layers follow beats). Transitions crossfade the levels; a layer comes in on the next bar (or beat, or `now`)
+  at the offset the clock says, so layers that come and go stay in time; level changes glide over `fade`
+  (default one bar). A scene with no levels (and no `default`) lets the music fade out; when nothing plays
+  the clock stops and the next layer starts a new downbeat. `bars(n, bpm)` / `bpmFor(samples, n)` (synth)
+  size the layers; `addNote` writes notes whose decay wraps round the loop point and `loopFx` runs reverb or
+  delay over a loop without a seam.
+- **Stingers on the grid:** `sfx: { use: 'sparkle', sync: 'beat' }` (cues, `play`, `when`) starts on the
+  score's next beat or bar while it plays (right away when it does not). `deck.audio.clock()` → bar, beat, phase.
 - **Samples** (music, recordings): `audio: { samples: { theme: { src: themeUrl, loop: true } } }` with an
   imported Opus/MP3/WAV file; decoded while loading, then used by name like any synth sound (loops go to the
   music bus).
 
-Buses `sfx`, `bed`, `music` → master → limiter. The AudioContext starts on the presenter's first key or
+Groups → buses `sfx`, `bed`, `music` → master → limiter. A sound joins a **group** with `group: 'accents'`
+(SoundDef or SampleDef; `AudioOptions.groups` sets starting levels); `deck.audio.level(name, v?)` reads or sets
+the live level of `'master'`, a bus or a group (the dev HUD has a slider; `state().levels` lists them). The AudioContext starts on the presenter's first key or
 click (browser rule; before that the deck is silent; sounds of that first gesture already play).
 Scene updates run during warm-up and background prewarm are silent too. M mutes and suspends the audio thread. Seeks,
 `debug.step`, captures and visual tests make no sound; headless runs (webdriver) and `?audio=off` get no
 audio at all (`?audio=on` forces it). `deck.audio.state()` lists every take with its samples hash (equal hash
-= identical audio), synth and main-thread milliseconds; the dev HUD shows the state and a mute button.
-Sandbox: 12 sounds in 19 takes (3 beds, 5 one-shots, 4 transition sounds), ≈1.2 s of worker time, <1 ms each on the
-main thread, +11 KB in the built file.
+= identical audio), synth and main-thread milliseconds, the score (`music`: clock, layer levels and the beat
+each started on), scene voices, levels and one-shot counters; the dev HUD shows the state, the score's bar
+and layers, a level slider and a mute button.
+Sandbox: 15 sounds in 22 takes (3 beds, 2 score layers, 1 voice loop, 5 one-shots, 4 transition sounds), <1 ms
+each on the main thread. Stardust: 30 sounds in 36 takes; its score — 5 layers, D minor, 8 bars at ≈ 87.9 bpm —
+doubles the synth work (Node: 3.0 s for the score and the two animation sounds, 3.1 s for the rest), rendered in
+the worker while the deck loads, the opening scene's layers first.
 
 ## Dev tools, captures and visual tests
 

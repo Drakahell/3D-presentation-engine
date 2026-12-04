@@ -6,7 +6,7 @@
 //
 // "early"/"late" are deck order, so a transition played backwards sees the
 // same A and B with p running 1 -> 0.
-import { AudioEngine, type AudioOptions, type AudioState, type PlayOptions, type SoundRef, type TransitionAudio } from '../audio/engine';
+import { AudioEngine, type AudioOptions, type AudioState, type MusicClock, type PlayOptions, type SoundRef, type TransitionAudio } from '../audio/engine';
 import { formatAddress, parseAddress } from '../dev/address';
 import { builtinTransitions } from '../fx/builtin';
 import { createFx } from '../fx/fx';
@@ -106,6 +106,13 @@ export interface DeckAudio {
   toggleMute(): void;
   /** Read, or set (0..1) and read, the master volume. */
   volume(v?: number): number;
+  /**
+   * Read, or set and read, a live level: 'master', a bus ('sfx', 'bed', 'music')
+   * or a sound group (`SoundDef.group`); linear, 0 and up. `state().levels` lists them.
+   */
+  level(name: string, v?: number): number;
+  /** Where the score is (bar, beat, phase), or null while no layer plays. */
+  clock(): MusicClock | null;
   state(): AudioState;
 }
 
@@ -410,7 +417,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       quiet--;
     }
   };
-  const sceneAudio = { play: (sound: SoundRef, o?: PlayOptions) => void (quiet || audio.play(sound, o)) };
+  const sceneAudio = { play: (sound: SoundRef, o?: PlayOptions) => void (quiet || audio.play(sound, o)), quiet: () => quiet > 0 };
 
   const hosts = scenes.map(
     (def, i) =>
@@ -1157,6 +1164,11 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     const order = [...hosts].sort((a, b) => Math.abs(a.index - startAt.idx) - Math.abs(b.index - startAt.idx) || a.index - b.index);
     for (const h of order) {
       for (const b of h.beds) add(typeof b === 'string' ? b : b.use);
+      const score = opts.audio ? opts.audio.score : undefined;
+      for (const l of Object.keys(h.def.audio?.music ?? score?.default ?? {})) {
+        const layer = score?.layers[l];
+        if (layer) add(typeof layer === 'string' ? layer : layer.use);
+      }
       for (const beat of h.def.beats) for (const c of beat.cues ?? []) add(c.sfx);
       const ref = h.def.enter ?? defaultTransition;
       addTransition(registry.def(ref).audio);
@@ -1182,17 +1194,21 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   // Beds: each scene on screen adds its beds weighted by its share of the
   // transition (time progress); the transition sound follows the run's time,
   // speed (hurry) and holds (scrubbing, pause).
+  const addScene = (h: SceneHost, w: number) => {
+    audio.bedsAdd(h.beds, h.state, w, h.def.id);
+    audio.voicesAdd(h.voices, w, h.def.id);
+    audio.musicAdd(h.def.audio?.music, h.state, w, h.def.id);
+  };
   const syncAudio = () => {
     if (!audio.enabled) return;
     const r = th.run;
     audio.bedsBegin();
     if (r) {
-      audio.bedsAdd(r.from.beds, r.from.state, 1 - r.q, r.from.def.id);
-      audio.bedsAdd(r.to.beds, r.to.state, r.q, r.to.def.id);
+      addScene(r.from, 1 - r.q);
+      addScene(r.to, r.q);
       audio.transitionSync(r.t, r.speed, paused || th.frozen !== null);
     } else if (cur >= 0) {
-      const h = hosts[cur]!;
-      audio.bedsAdd(h.beds, h.state, 1, h.def.id);
+      addScene(hosts[cur]!, 1);
     }
     audio.bedsApply(black);
   };
@@ -1404,6 +1420,8 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         if (v !== undefined) audio.setVolume(v);
         return audio.volume();
       },
+      level: (name, v) => audio.level(name, v),
+      clock: () => audio.clock(),
       state: () => audio.state(),
     },
     debug: {

@@ -2,6 +2,7 @@
 // loads (see synth.worker.ts). Beds are seamless loops; one-shots are short
 // takes, several variants where they repeat (ticks, chimes).
 import {
+  addNote,
   Brown,
   defineSounds,
   env,
@@ -20,6 +21,7 @@ import {
   white,
   type SynthOut,
 } from '@engine/audio/synth';
+import { BEAT, LOOP_DUR, LOOP_N } from './score';
 
 /** Pads loop over exactly 2^19 samples (≈ 10.9 s): padsynth output is periodic over its length. */
 const PAD_N = 2 ** 19;
@@ -118,6 +120,7 @@ export const sounds = defineSounds({
   tick: {
     dur: 0.25,
     variants: 5,
+    group: 'ui',
     gain: 0.3,
     render(o, r, v) {
       const n = white(r);
@@ -334,6 +337,67 @@ export const sounds = defineSounds({
         for (let j = 0; j < len; j++) put(o, s0 + j, osc.next(f) * env.hit(j / o.sr, 0.0005, tau) * a, p);
       }
       reverb(o.l, o.r, { size: 0.85, mix: 0.35, damp: 0.25 });
+    },
+  },
+
+  // ---------- score layers (4 bars, see score.ts) ----------
+
+  /** Score: A minor pad, still and wide (periodic over the loop: PADsynth). */
+  'score-pad': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.22,
+    render(o, r) {
+      const partials: [number, number][] = [];
+      for (const [ratio, a] of [[1, 1], [1.2, 0.7], [1.5, 0.8], [2, 0.5], [3, 0.25]] as const)
+        for (let k = 1; k <= 6; k++) partials.push([ratio * k, a / k ** 1.3]);
+      const L = padsynth({ n: LOOP_N, f0: mtof(57), partials, bw: 18, r });
+      const R = padsynth({ n: LOOP_N, f0: mtof(57), partials, bw: 18, r });
+      for (let i = 0; i < o.n; i++) {
+        o.l[i] = L[i]! * 0.8;
+        o.r[i] = R[i]! * 0.8;
+      }
+    },
+  },
+
+  /** Score: eighth-note plucks over the pad, decays wrapping round the loop point. */
+  'score-pulse': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.3,
+    render(o) {
+      const notes = [69, 72, 76, 79, 76, 72, 74, 76];
+      for (let k = 0; k < 32; k++) {
+        const f = mtof(notes[k % 8]! + (k >= 16 && k % 8 === 3 ? 2 : 0));
+        const accent = k % 4 === 0 ? 1 : 0.65;
+        const osc = new Osc('tri');
+        const lp = new OnePole(2400);
+        addNote(o, k * (BEAT / 2), 1.4, (t) => lp.lp(osc.next(f)) * env.hit(t, 0.003, 0.22) * 0.5 * accent, (k % 2 ? 0.35 : -0.35));
+      }
+    },
+  },
+
+  /** A whirring loop for a scene voice: its rate and gain follow the moons (orbits). */
+  whir: {
+    dur: 2,
+    loop: true,
+    tail: 0.5,
+    gain: 0.35,
+    render(o, r) {
+      const n = white(r);
+      const bp = new Svf(900, 3);
+      const osc = new Osc('saw', r());
+      const lp = new OnePole(700);
+      for (let i = 0; i < o.n; i++) {
+        const t = i / o.sr;
+        bp.run(n());
+        const wob = 0.5 + 0.5 * Math.sin(TAU * 6 * t);
+        put(o, i, bp.band * 0.5 * wob + lp.lp(osc.next(110 + 4 * Math.sin(TAU * 1.5 * t))) * 0.3, Math.sin(TAU * 0.5 * t) * 0.3);
+      }
     },
   },
 });

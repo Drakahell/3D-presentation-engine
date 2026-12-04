@@ -1,8 +1,14 @@
-// AudioEngine: Web Audio graph, sound buffers, voices, beds, transition sounds.
+// AudioEngine: Web Audio graph, sound buffers, voices, beds, the score,
+// scene voices, transition sounds.
 //
-//   sfx bus ──┐
-//   bed bus ──┼─► master (volume, mute) ─► limiter ─► speakers
-//   music bus ┘   (bed and music buses duck while the screen is blacked out)
+//   [groups] ─► sfx bus ──┐
+//   [groups] ─► bed bus ──┼─► master (volume, mute) ─► limiter ─► speakers
+//   [groups] ─► music bus ┘   (bed and music buses duck while the screen is blacked out)
+//
+// Every bus and group has a level the deck can change live (`level`). The
+// score is a set of looping layers on one musical clock: a layer starts on
+// the grid (next bar or beat) at the offset the clock says, so layers that
+// come and go with scenes stay in time with each other.
 //
 // Buffers come from the synth (a worker, or the library on the main thread)
 // and from decoded samples; they are all prepared before anything needs
@@ -34,6 +40,63 @@ export interface PlayOptions {
   offset?: number;
   /** A fixed take instead of the seeded pick. */
   variant?: number;
+  /** While the score plays: start on its next beat or bar instead of now (a stinger in time). */
+  sync?: 'beat' | 'bar';
+}
+
+/** Where a score layer may come in: on the next bar, the next beat, or right away. */
+export type Quantize = 'bar' | 'beat' | 'now';
+
+export interface ScoreLayer {
+  /** A looping sound whose length is a whole number of bars. */
+  use: string;
+  /** Linear gain on top of the scene's level (default 1). */
+  gain?: number;
+  /** Where it may start (default 'bar'). Level changes of a running layer are not quantized. */
+  enter?: Quantize;
+  /** Seconds a level change takes, in and out (default: one bar). */
+  fade?: number;
+}
+
+/**
+ * The deck's music: looping layers on one clock. Scenes set each layer's level
+ * (`SceneDef.audio.music`, numbers or functions of the scene state, so layers can
+ * follow beats); transitions crossfade the levels. Layers enter on the grid.
+ */
+export interface ScoreDef {
+  bpm: number;
+  /** Beats per bar (default 4). */
+  meter?: number;
+  layers: Record<string, string | ScoreLayer>;
+  /** Levels for scenes that set none (default: silence). */
+  default?: MusicLevels;
+}
+
+/** Score layer levels of a scene: layer name → 0..1 (or more), or a function of the scene state. */
+export type MusicLevels = Readonly<Record<string, number | ((s: SceneState) => number)>>;
+
+/**
+ * A scene voice: a looping sound whose level, pitch, pan and tone follow the
+ * animation frame by frame (SceneAudio.voice). Missing values: gain 1, rate 1, pan 0, open filter.
+ */
+export interface VoiceParams {
+  gain?: number;
+  rate?: number;
+  pan?: number;
+  cutoff?: number;
+}
+
+/** The score's position: beats since its clock started. */
+export interface MusicClock {
+  bpm: number;
+  meter: number;
+  /** Beats since the clock started (fractional). */
+  beats: number;
+  /** 0-based bar, and beat inside it. */
+  bar: number;
+  beat: number;
+  /** 0..1 inside the beat. */
+  phase: number;
 }
 
 /** A sound by name, optionally with play options: `'ping'` or `{ use: 'ping', gain: 0.5 }`. */
@@ -73,6 +136,7 @@ export interface SampleDef {
   src: string;
   loop?: boolean;
   bus?: Bus;
+  group?: string;
   gain?: number;
   mark?: number;
   span?: number;
@@ -90,8 +154,22 @@ export interface AudioOptions {
   volume?: number;
   /** Bus levels (default 1 each). */
   buses?: Partial<Record<Bus, number>>;
+  /** Group levels to start with (default 1; groups are named by sounds: `SoundDef.group`). */
+  groups?: Record<string, number>;
+  /** The music: layers on one clock, levels set by scenes. */
+  score?: ScoreDef;
   /** Seed for every take and for the choice of takes (default 1). */
   seed?: number;
+}
+
+export interface MusicState {
+  bpm: number;
+  meter: number;
+  /** The clock runs (some layer plays or is due). */
+  running: boolean;
+  clock: MusicClock | null;
+  /** Per layer: level now (target), whether it has a voice, and the clock beat it started on. */
+  layers: { name: string; use: string; level: number; playing: boolean; at: number | null }[];
 }
 
 export interface AudioState {
@@ -109,6 +187,15 @@ export interface AudioState {
   oneShots: number;
   /** Beds with a voice now (fading ones included). */
   beds: string[];
+  /** Scene voices with a voice now, as `scene/key`. */
+  sceneVoices: string[];
+  /** Live levels: master, the buses and every known group. */
+  levels: Record<string, number>;
+  /** The score, if the deck has one. */
+  music: MusicState | null;
+  /** One-shots started since the deck started (cues, `when`, `play`), and those of them on the score's grid (`sync`). */
+  played: number;
+  synced: number;
   /** The transition sound is playing. */
   transition: boolean;
   /** Per take: name, variant, ready, samples hash (same seed = same hash), render ms (synth) and main-thread ms (buffer upload). */
@@ -138,21 +225,48 @@ interface Voice {
   started: number;
 }
 
+/** A bed (keyed by its sound) or a scene voice (keyed `scene/key`): a looping sound in the mix. */
 interface BedVoice {
-  name: string;
+  key: string;
+  use: string;
   src: AudioBufferSourceNode;
   filter: BiquadFilterNode;
+  panner: StereoPannerNode;
   gain: GainNode;
   g: number;
   fc: number;
+  rate: number;
+  pan: number;
   /** ctx time the target gain became 0, or -1. */
   silentSince: number;
 }
 
+/** This frame's weighted sums for one bed or scene voice. */
 interface BedMix {
+  use: string;
   w: number;
   g: number;
   lc: number;
+  rate: number;
+  pan: number;
+}
+
+interface Layer {
+  name: string;
+  use: string;
+  gain: number;
+  enter: Quantize;
+  fade: number;
+}
+
+interface LayerVoice {
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  /** Target level (before the sound's gain). */
+  g: number;
+  /** ctx time the layer starts sounding (on the grid). */
+  startAt: number;
+  silentSince: number;
 }
 
 interface TransitionVoice {
@@ -175,6 +289,9 @@ const SMOOTH = 0.08; // seconds, time constant of level changes
 const BED_STOP = 2.5; // seconds a silent bed keeps its voice
 const OPEN = 20000;
 const DEFAULT_STRETCH: readonly [number, number] = [0.6, 1.6];
+/** Seconds ahead a grid start is scheduled (a frame's worth of slack for the audio thread). */
+const LOOKAHEAD = 0.06;
+const BUSES: readonly Bus[] = ['sfx', 'bed', 'music'];
 
 type Port = { send(m: ToSynth): void; dispose(): void };
 
@@ -233,6 +350,20 @@ export class AudioEngine {
   private priority: string[] = [];
   private suspendTimer = 0;
   private readonly offGesture: () => void = () => {};
+  /** Group gain nodes, keyed `bus/group`. */
+  private readonly groupNodes = new Map<string, GainNode>();
+  private readonly groupLevels = new Map<string, number>();
+  // score
+  private readonly bpm: number = 0;
+  private readonly meter: number = 4;
+  private readonly layers: Layer[] = [];
+  private readonly scoreDefault: MusicLevels | undefined;
+  private readonly music = new Map<string, number>();
+  private readonly layerVoices = new Map<string, LayerVoice>();
+  /** ctx time of the clock's beat 0, or null (no layer plays). */
+  private t0: number | null = null;
+  private synced = 0;
+  private played = 0;
 
   constructor(
     opts: AudioOptions | false | undefined,
@@ -246,6 +377,19 @@ export class AudioEngine {
     this.busLevels = { sfx: 1, bed: 1, music: 1, ...(opts ? opts.buses : undefined) };
     this.seed = (opts ? (opts.seed ?? 1) : 1) >>> 0;
     this.pick = rng(this.seed ^ 0x5bd1e995);
+    for (const [g, v] of Object.entries(opts ? (opts.groups ?? {}) : {})) this.groupLevels.set(g, Math.max(0, v));
+    const score = opts ? opts.score : undefined;
+    if (score) {
+      this.bpm = score.bpm > 0 ? score.bpm : 120;
+      this.meter = Math.max(1, Math.round(score.meter ?? 4));
+      const bar = (this.meter * 60) / this.bpm;
+      for (const [name, l] of Object.entries(score.layers)) {
+        const d = typeof l === 'string' ? { use: l } : l;
+        this.layers.push({ name, use: d.use, gain: d.gain ?? 1, enter: d.enter ?? 'bar', fade: Math.max(0.02, d.fade ?? bar) });
+        this.music.set(name, 0);
+      }
+      this.scoreDefault = score.default;
+    }
     if (!this.enabled || !opts) return;
 
     // the first activation gesture creates (or resumes) the context; capture phase: before the deck reacts
@@ -343,6 +487,7 @@ export class AudioEngine {
       dur: 0,
       loop: s.loop === true,
       bus: s.bus ?? (s.loop ? 'music' : 'sfx'),
+      ...(s.group ? { group: s.group } : {}),
       gain: s.gain ?? 1,
       mark: s.mark ?? 0,
       span: s.span ?? 0,
@@ -415,6 +560,7 @@ export class AudioEngine {
         return g;
       };
       this.buses = { sfx: bus('sfx', this.master), bed: bus('bed', this.duckNode), music: bus('music', this.duckNode) };
+      this.groupNodes.clear();
       ctx.onstatechange = () => this.changed();
       this.applyBeds();
       if (this.muted) {
@@ -486,6 +632,56 @@ export class AudioEngine {
     return this.vol;
   }
 
+  // ---------- levels: buses and groups ----------
+
+  /** Groups named by the options and by the sounds. */
+  private groups(): string[] {
+    const s = new Set(this.groupLevels.keys());
+    for (const e of this.entries.values()) if (e.meta.group) s.add(e.meta.group);
+    return [...s];
+  }
+
+  /**
+   * Read, or set and read, a live level: 'master', a bus ('sfx', 'bed', 'music')
+   * or a group (`SoundDef.group`). Levels are linear, 0 and up; changes glide (50 ms).
+   */
+  level(name: string, v?: number): number {
+    if (name === 'master') {
+      if (v !== undefined) this.setVolume(v);
+      return this.vol;
+    }
+    const isBus = (BUSES as readonly string[]).includes(name);
+    if (v !== undefined && Number.isFinite(v)) {
+      const x = Math.max(0, v);
+      const ctx = this.ctx;
+      if (isBus) {
+        this.busLevels[name as Bus] = x;
+        if (ctx && this.buses) this.buses[name as Bus].gain.setTargetAtTime(x, ctx.currentTime, 0.05);
+      } else {
+        this.groupLevels.set(name, x);
+        if (ctx) for (const [k, node] of this.groupNodes) if (k.slice(k.indexOf('/') + 1) === name) node.gain.setTargetAtTime(x, ctx.currentTime, 0.05);
+      }
+      this.changed();
+    }
+    return isBus ? this.busLevels[name as Bus] : (this.groupLevels.get(name) ?? 1);
+  }
+
+  /** Where a sound plays into: its group's node in its bus (made on first use), or the bus. */
+  private dest(m: SoundMeta, bus: Bus = m.bus): AudioNode {
+    const ctx = this.ctx!;
+    const b = this.buses![bus];
+    if (!m.group) return b;
+    const key = `${bus}/${m.group}`;
+    let g = this.groupNodes.get(key);
+    if (!g) {
+      g = ctx.createGain();
+      g.gain.value = this.groupLevels.get(m.group) ?? 1;
+      g.connect(b);
+      this.groupNodes.set(key, g);
+    }
+    return g;
+  }
+
   // ---------- one-shots ----------
 
   /** A ready take of `name` (seeded pick without immediate repeats), or null. */
@@ -530,10 +726,16 @@ export class AudioEngine {
       gain.connect(p);
       out = p;
     }
-    out.connect(this.buses[e.meta.bus]);
-    const v: Voice = { src, gain, out, started: ctx.currentTime };
+    out.connect(this.dest(e.meta));
+    let when = ctx.currentTime;
+    if (o.sync && this.t0 !== null) {
+      when = this.grid(ctx.currentTime + 0.02, o.sync);
+      this.synced++;
+    }
+    const v: Voice = { src, gain, out, started: when };
     src.onended = () => this.drop(v);
-    src.start(ctx.currentTime, Math.max(0, o.offset ?? 0));
+    src.start(when, Math.max(0, o.offset ?? 0));
+    this.played++;
     this.voices.push(v);
     while (this.voices.length > MAX_VOICES) this.release(this.voices[0]!, 0.03);
   }
@@ -558,15 +760,33 @@ export class AudioEngine {
     if (v.out !== v.gain) v.out.disconnect();
   }
 
-  // ---------- beds ----------
+  // ---------- beds, scene voices, score ----------
 
-  /** Start collecting this frame's bed levels. */
+  /** Start collecting this frame's levels: beds, scene voices, score layers. */
   bedsBegin(): void {
     for (const m of this.mix.values()) {
       m.w = 0;
       m.g = 0;
       m.lc = 0;
+      m.rate = 0;
+      m.pan = 0;
     }
+    for (const k of this.music.keys()) this.music.set(k, 0);
+  }
+
+  private addMix(key: string, use: string, w: number, g: number, fc: number, rate: number, pan: number): void {
+    if (!Number.isFinite(g)) g = 0;
+    if (!Number.isFinite(fc)) fc = OPEN;
+    if (!Number.isFinite(rate) || rate <= 0) rate = 1;
+    if (!Number.isFinite(pan)) pan = 0;
+    let m = this.mix.get(key);
+    if (!m) this.mix.set(key, (m = { use, w: 0, g: 0, lc: 0, rate: 0, pan: 0 }));
+    m.use = use;
+    m.w += w;
+    m.g += w * Math.max(0, g);
+    m.lc += w * Math.log(clamp(fc, 20, OPEN));
+    m.rate += w * rate;
+    m.pan += w * clamp(pan, -1, 1);
   }
 
   /** Add a scene's beds with weight w (its share of the screen). */
@@ -584,13 +804,33 @@ export class AudioEngine {
           this.warnOnce(`bed:${scene}:${name}`, `bed "${name}" of scene "${scene}" failed: ${String(err)}`);
         }
       }
-      if (!Number.isFinite(g)) g = 0;
-      if (!Number.isFinite(fc)) fc = OPEN;
-      let m = this.mix.get(name);
-      if (!m) this.mix.set(name, (m = { w: 0, g: 0, lc: 0 }));
-      m.w += w;
-      m.g += w * Math.max(0, g);
-      m.lc += w * Math.log(clamp(fc, 20, OPEN));
+      this.addMix(name, name, w, g, fc, 1, 0);
+    }
+  }
+
+  /** Add a scene's voices (what its update asked for this frame) with weight w. */
+  voicesAdd(voices: ReadonlyMap<string, { use: string } & VoiceParams>, w: number, scene: string): void {
+    if (w <= 0 || !this.enabled) return;
+    for (const [key, v] of voices) this.addMix(`${scene}/${key}`, v.use, w, v.gain ?? 1, v.cutoff ?? OPEN, v.rate ?? 1, v.pan ?? 0);
+  }
+
+  /** Add a scene's score levels with weight w (none: the score's default levels). */
+  musicAdd(levels: MusicLevels | undefined, s: SceneState, w: number, scene: string): void {
+    if (!this.layers.length || w <= 0 || !this.enabled) return;
+    const lv = levels ?? this.scoreDefault;
+    if (!lv) return;
+    for (const [name, x] of Object.entries(lv)) {
+      if (!this.music.has(name)) {
+        this.warnOnce(`layer:${name}`, `scene "${scene}" sets unknown score layer "${name}"`);
+        continue;
+      }
+      let g = 0;
+      try {
+        g = typeof x === 'function' ? x(s) : x;
+      } catch (err) {
+        this.warnOnce(`layer:${scene}:${name}`, `score layer "${name}" of scene "${scene}" failed: ${String(err)}`);
+      }
+      if (Number.isFinite(g)) this.music.set(name, this.music.get(name)! + w * Math.max(0, g));
     }
   }
 
@@ -609,15 +849,22 @@ export class AudioEngine {
       this.duckNode.gain.setTargetAtTime(d, now, SMOOTH * 2);
       this.duckSet = d;
     }
-    for (const [name, m] of this.mix) {
+    for (const [key, m] of this.mix) {
       const w = clamp(m.w);
       // equal-power across different beds; one bed shared by both scenes keeps its level (w = 1)
       const target = w > 0 ? Math.sin((w * Math.PI) / 2) * (m.g / m.w) : 0;
       const fc = w > 0 ? Math.exp(m.lc / m.w) : OPEN;
-      let v = this.beds.get(name);
-      if (!v && target > 1e-4) v = this.startBed(name) ?? undefined;
+      const rate = w > 0 ? m.rate / m.w : 1;
+      const pan = w > 0 ? m.pan / m.w : 0;
+      let v = this.beds.get(key);
+      // a voice key that switched sounds: the old one goes, the new one starts
+      if (v && v.use !== m.use) {
+        this.stopBed(v);
+        v = undefined;
+      }
+      if (!v && target > 1e-4) v = this.startBed(key, m.use) ?? undefined;
       if (!v) continue;
-      const e = this.entries.get(name)!;
+      const e = this.entries.get(v.use)!;
       const g = target * e.meta.gain;
       if (Math.abs(g - v.g) > 1e-3) {
         v.gain.gain.setTargetAtTime(g, now, SMOOTH);
@@ -627,18 +874,29 @@ export class AudioEngine {
         v.filter.frequency.setTargetAtTime(fc, now, SMOOTH);
         v.fc = fc;
       }
+      if (Math.abs(rate - v.rate) > 1e-3) {
+        v.src.playbackRate.setTargetAtTime(rate, now, SMOOTH / 2);
+        v.rate = rate;
+      }
+      if (Math.abs(pan - v.pan) > 1e-3) {
+        v.panner.pan.setTargetAtTime(pan, now, SMOOTH);
+        v.pan = pan;
+      }
       if (g > 1e-4) v.silentSince = -1;
       else if (v.silentSince < 0) v.silentSince = now;
       else if (now - v.silentSince > BED_STOP) this.stopBed(v);
     }
-    for (const v of this.beds.values()) if (!this.mix.has(v.name)) this.stopBed(v);
+    for (const v of this.beds.values()) if (!this.mix.has(v.key)) this.stopBed(v);
+    // scene voices nobody asks for any more: forget their mix entries (beds keep theirs: few, fixed)
+    for (const [key, m] of this.mix) if (m.w <= 0 && key.includes('/') && !this.beds.has(key)) this.mix.delete(key);
+    this.applyMusic(now);
   }
 
-  private startBed(name: string): BedVoice | null {
+  private startBed(key: string, use: string): BedVoice | null {
     const ctx = this.ctx!;
-    const e = this.entries.get(name);
+    const e = this.entries.get(use);
     if (!e) {
-      this.entry(name);
+      this.entry(use);
       return null;
     }
     const buffer = this.take(e, 0);
@@ -650,17 +908,18 @@ export class AudioEngine {
     filter.type = 'lowpass';
     filter.frequency.value = OPEN;
     filter.Q.value = 0.5;
+    const panner = ctx.createStereoPanner();
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    src.connect(filter).connect(gain).connect(this.buses![e.meta.bus]);
+    src.connect(filter).connect(panner).connect(gain).connect(this.dest(e.meta));
     src.start();
-    const v: BedVoice = { name, src, filter, gain, g: 0, fc: OPEN, silentSince: -1 };
-    this.beds.set(name, v);
+    const v: BedVoice = { key, use, src, filter, panner, gain, g: 0, fc: OPEN, rate: 1, pan: 0, silentSince: -1 };
+    this.beds.set(key, v);
     return v;
   }
 
   private stopBed(v: BedVoice): void {
-    this.beds.delete(v.name);
+    this.beds.delete(v.key);
     try {
       v.src.stop();
     } catch {
@@ -668,7 +927,92 @@ export class AudioEngine {
     }
     v.src.disconnect();
     v.filter.disconnect();
+    v.panner.disconnect();
     v.gain.disconnect();
+  }
+
+  // ---------- the score ----------
+
+  private get beatSec(): number {
+    return 60 / this.bpm;
+  }
+
+  /** The first grid point (bar or beat of the clock) at or after ctx time t. */
+  private grid(t: number, unit: Quantize): number {
+    if (unit === 'now' || this.t0 === null) return t;
+    const u = unit === 'bar' ? this.beatSec * this.meter : this.beatSec;
+    return this.t0 + Math.ceil((t - this.t0) / u - 1e-6) * u;
+  }
+
+  private applyMusic(now: number): void {
+    if (!this.layers.length) return;
+    for (const L of this.layers) {
+      const level = (this.music.get(L.name) ?? 0) * L.gain;
+      let v = this.layerVoices.get(L.name);
+      if (!v && level > 1e-4) v = this.startLayer(L, now) ?? undefined;
+      if (!v) continue;
+      if (Math.abs(level - v.g) > 1e-3) {
+        // a layer still waiting for its grid point fades in from there
+        const at = Math.max(now, v.startAt);
+        const p = v.gain.gain;
+        p.cancelScheduledValues(at);
+        p.setTargetAtTime(level * this.entries.get(L.use)!.meta.gain, at, L.fade / 3);
+        v.g = level;
+      }
+      if (level > 1e-4) v.silentSince = -1;
+      else if (v.silentSince < 0) v.silentSince = Math.max(now, v.startAt);
+      else if (now - v.silentSince > L.fade * 2 + 0.5) this.stopLayer(L.name, v);
+    }
+    // nothing left on the clock: the next layer starts a new one, on its own downbeat
+    if (this.layerVoices.size === 0) this.t0 = null;
+  }
+
+  private startLayer(L: Layer, now: number): LayerVoice | null {
+    const ctx = this.ctx!;
+    const e = this.entries.get(L.use);
+    if (!e) {
+      this.entry(L.use);
+      return null;
+    }
+    const buffer = this.take(e, 0);
+    if (!buffer) return null; // rendering: the layer comes in on a later grid point
+    const bar = this.beatSec * this.meter;
+    const bars = buffer.duration / bar;
+    if (Math.abs(bars - Math.round(bars)) * bar > 0.002 || bars < 0.999)
+      this.warnOnce(`layerlen:${L.use}`, `score layer "${L.name}": "${L.use}" lasts ${buffer.duration.toFixed(3)} s, not a whole number of bars (${bar.toFixed(3)} s): it drifts off the grid`);
+    if (this.t0 === null) this.t0 = now + LOOKAHEAD;
+    const startAt = this.grid(now + LOOKAHEAD, L.enter);
+    const offset = (((startAt - this.t0) % buffer.duration) + buffer.duration) % buffer.duration;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain).connect(this.dest(e.meta, 'music'));
+    src.start(startAt, offset);
+    const v: LayerVoice = { src, gain, g: 0, startAt, silentSince: -1 };
+    this.layerVoices.set(L.name, v);
+    return v;
+  }
+
+  private stopLayer(name: string, v: LayerVoice): void {
+    this.layerVoices.delete(name);
+    try {
+      v.src.stop();
+    } catch {
+      /* not started */
+    }
+    v.src.disconnect();
+    v.gain.disconnect();
+  }
+
+  /** Where the score is now (null: no layer plays, or no score). */
+  clock(): MusicClock | null {
+    const ctx = this.ctx;
+    if (!ctx || this.t0 === null) return null;
+    const beats = Math.max(0, (ctx.currentTime - this.t0) / this.beatSec);
+    const whole = Math.floor(beats);
+    return { bpm: this.bpm, meter: this.meter, beats, bar: Math.floor(whole / this.meter), beat: whole % this.meter, phase: beats - whole };
   }
 
   // ---------- transition sounds ----------
@@ -741,7 +1085,7 @@ export class AudioEngine {
     src.playbackRate.value = v.rate * speed;
     const node = ctx.createGain();
     node.gain.value = v.gain;
-    src.connect(node).connect(this.buses[v.entry.meta.bus]);
+    src.connect(node).connect(this.dest(v.entry.meta));
     src.onended = () => {
       src.disconnect();
       node.disconnect();
@@ -820,9 +1164,31 @@ export class AudioEngine {
       volume: this.vol,
       ready: sounds.filter((s) => s.ready).length,
       total: sounds.length,
-      voices: this.voices.length + this.beds.size + (this.tv?.src ? 1 : 0),
+      voices: this.voices.length + this.beds.size + this.layerVoices.size + (this.tv?.src ? 1 : 0),
       oneShots: this.voices.length,
-      beds: [...this.beds.keys()],
+      beds: [...this.beds.keys()].filter((k) => !k.includes('/')),
+      sceneVoices: [...this.beds.keys()].filter((k) => k.includes('/')),
+      levels: Object.fromEntries([['master', this.vol], ...BUSES.map((b) => [b, this.busLevels[b]] as const), ...this.groups().map((g) => [g, this.groupLevels.get(g) ?? 1] as const)]),
+      music: this.layers.length
+        ? {
+            bpm: this.bpm,
+            meter: this.meter,
+            running: this.t0 !== null,
+            clock: this.clock(),
+            layers: this.layers.map((L) => {
+              const v = this.layerVoices.get(L.name);
+              return {
+                name: L.name,
+                use: L.use,
+                level: Math.round((v?.g ?? 0) * 1000) / 1000,
+                playing: !!v,
+                at: v && this.t0 !== null ? Math.round(((v.startAt - this.t0) / this.beatSec) * 1000) / 1000 : null,
+              };
+            }),
+          }
+        : null,
+      played: this.played,
+      synced: this.synced,
       transition: !!this.tv?.src,
       sounds,
       errors: [...this.errors],

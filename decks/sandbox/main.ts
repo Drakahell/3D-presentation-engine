@@ -1,4 +1,5 @@
 import { createDeck } from '@engine';
+import { BPM } from './audio/score';
 import SynthWorker from './audio/synth.worker?worker&inline';
 import { abyss } from './scenes/abyss';
 import { ember } from './scenes/ember';
@@ -16,7 +17,11 @@ const deck = await createDeck({
   scenes: [lattice, orbits, prism, type, abyss, ember],
   transitions: [veil, lens, silhouette, splinter],
   // Procedural sounds rendered in a worker while the deck loads (decks/sandbox/audio).
-  audio: { synth: () => new SynthWorker() },
+  // The score: two layers on one clock; scenes set their levels (audio.music).
+  audio: {
+    synth: () => new SynthWorker(),
+    score: { bpm: BPM, layers: { pad: 'score-pad', pulse: { use: 'score-pulse', enter: 'beat' } } },
+  },
   fonts: {
     roles: { serif: { family: 'Georgia, "Times New Roman", serif', weight: 400 } },
   },

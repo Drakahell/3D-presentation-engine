@@ -10,7 +10,10 @@ export const lattice: SceneDef = {
     { dur: 1.6, hold: 3, cues: [{ at: 0.2, emit: 'flash', sfx: 'bloom' }] },
   ],
   // the drone opens up as the grid builds
-  audio: { bed: { use: 'hum', gain: (s) => 0.5 + 0.5 * s.p[0]!, cutoff: (s) => 260 * 2 ** (s.p[0]! + 2 * s.p[1]! + 3 * s.p[2]!) } },
+  audio: {
+    music: { pad: (s) => 0.4 + 0.6 * s.p[1]! },
+    bed: { use: 'hum', gain: (s) => 0.5 + 0.5 * s.p[0]!, cutoff: (s) => 260 * 2 ** (s.p[0]! + 2 * s.p[1]! + 3 * s.p[2]!) },
+  },
   notes: ['Dots arrive, staggered by a hash and distance.', 'The grid folds into rings.', 'Light comes up from the centre.'],
   create({ gfx }) {
     const pass = gfx.pass(frag, { uAppear: 0, uWarp: 0, uGlow: 0, uExit: 0, uMouse: [0, 0] });

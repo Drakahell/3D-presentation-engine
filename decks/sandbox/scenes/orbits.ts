@@ -18,11 +18,15 @@ export const orbits: SceneDef = {
         { at: 1.3, sfx: { use: 'chime', pan: 0.4, gain: 0.8 } },
       ],
     },
-    { dur: 2.2, hold: 3, cues: [{ at: 1.5, sfx: 'bloom' }] },
+    { dur: 2.2, hold: 3, cues: [{ at: 1.5, sfx: { use: 'bloom', sync: 'beat' } }] },
   ],
-  audio: { bed: { use: 'hum', gain: 0.9, cutoff: (s) => 1500 + 3000 * s.p[2]! } },
+  audio: {
+    bed: { use: 'hum', gain: 0.9, cutoff: (s) => 1500 + 3000 * s.p[2]! },
+    // the pulse comes in as the moons split off
+    music: { pad: 1, pulse: (s) => s.p[1]! },
+  },
   notes: ['One body.', 'It sheds seven moons.', 'They fuse into a ring.'],
-  create({ gfx }) {
+  create({ gfx, audio }) {
     const pass = gfx.pass(frag, { uPalette: null, uIn: 0, uSplit: 0, uRing: 0, uEnter: 1 });
     const u = pass.uniforms;
     return {
@@ -33,6 +37,10 @@ export const orbits: SceneDef = {
         u.uIn!.value = ease.outBack(s.k(0, 0, 1.4), 1.6);
         u.uSplit!.value = s.k(1, 0, 2.8, ease.io3);
         u.uRing!.value = s.k(2, 0, 2.2, ease.io4);
+        // sounds that follow the animation: the moons whir while apart, a thud when the ring closes
+        const apart = u.uSplit!.value * (1 - u.uRing!.value);
+        if (apart > 0.01) audio.voice('whir', 'whir', { gain: apart, rate: 0.7 + 0.6 * apart, cutoff: 600 + 4000 * apart });
+        audio.when('ring', u.uRing!.value > 0.97, 'thud');
         u.uEnter!.value = ease.out3(s.enter);
         u.uTime!.value = s.t;
       },

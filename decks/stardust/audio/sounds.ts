@@ -2,7 +2,9 @@
 // loads. Beds are seamless loops; one-shots are short takes; transition sounds
 // carry a `mark` the transition lands at its `at`.
 import {
+  addNote,
   Brown,
+  Delay,
   defineSounds,
   env,
   mtof,
@@ -18,8 +20,10 @@ import {
   Svf,
   TAU,
   white,
+  loopFx,
   type SynthOut,
 } from '@engine/audio/synth';
+import { BAR, BEAT, CHORD_N, CHORDS, LOOP_DUR } from './score';
 
 /** Pads loop over exactly 2^18 samples (≈ 5.5 s): padsynth output is periodic over its length. */
 const PAD_N = 2 ** 18;
@@ -166,6 +170,7 @@ export const sounds = defineSounds({
 
   /** FM bell, four pitches of a pentatonic scale. */
   chime: {
+    group: 'accents',
     dur: 3.6,
     variants: 4,
     gain: 0.22,
@@ -364,6 +369,7 @@ export const sounds = defineSounds({
 
   /** Cells of the periodic table lighting up. */
   sparkle: {
+    group: 'accents',
     dur: 2.6,
     variants: 3,
     gain: 0.3,
@@ -401,6 +407,7 @@ export const sounds = defineSounds({
 
   /** Warp: a rising rush that peaks and doppler-falls away. */
   warp: {
+    group: 'transitions',
     dur: 2.4,
     mark: 1.1,
     span: 1.7,
@@ -427,6 +434,7 @@ export const sounds = defineSounds({
 
   /** Dust: a long granular hiss drifting from left to right. */
   drift: {
+    group: 'transitions',
     dur: 2.8,
     mark: 1.2,
     span: 2,
@@ -445,6 +453,7 @@ export const sounds = defineSounds({
 
   /** Accrete: a swirling descending sweep, panning round. */
   swirl: {
+    group: 'transitions',
     dur: 2.6,
     mark: 1.1,
     span: 2,
@@ -467,6 +476,7 @@ export const sounds = defineSounds({
 
   /** Eclipse: a hush, then a crystalline shimmer at totality. */
   corona: {
+    group: 'transitions',
     dur: 3,
     mark: 1.1,
     span: 2.2,
@@ -488,6 +498,7 @@ export const sounds = defineSounds({
 
   /** Spectrum: a glass glissando up across the bands and back down. */
   glass: {
+    group: 'transitions',
     dur: 2.6,
     mark: 0.95,
     span: 1.9,
@@ -503,6 +514,203 @@ export const sounds = defineSounds({
         put(o, i, (a.next(f) * 0.4 + b.next(f * 2) * 0.3) * amp, (up - 0.5) * 1.2);
       }
       reverb(o.l, o.r, { size: 0.88, mix: 0.45, damp: 0.25 });
+    },
+  },
+
+  // ---------- score layers (8 bars, see score.ts) ----------
+
+  /** Score: the chords as wide PADsynth pads, crossfaded at each change (equal power, 0.8 s). */
+  'score-pad': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.3,
+    render(o, r) {
+      const f0 = mtof(26);
+      const pads = CHORDS.map((c) => {
+        const partials: [number, number][] = [];
+        for (const m of c.notes) for (let k = 1; k <= 8; k++) partials.push([(mtof(m) / f0) * k, 1 / k ** 1.6]);
+        return [0, 1].map(() => padsynth({ n: CHORD_N, f0, partials, bw: 22, r }));
+      });
+      const X = Math.round(0.8 * SR);
+      for (let i = 0; i < o.n; i++) {
+        const k = Math.floor(i / CHORD_N) % 4;
+        const u = i - k * CHORD_N;
+        let other = -1;
+        let w = 1;
+        if (u < X / 2) {
+          other = (k + 3) % 4;
+          w = Math.sin(((u + X / 2) / X) * (Math.PI / 2));
+        } else if (u > CHORD_N - X / 2) {
+          other = (k + 1) % 4;
+          w = Math.cos(((u - (CHORD_N - X / 2)) / X) * (Math.PI / 2));
+        }
+        const j = i % CHORD_N;
+        const wo = Math.sqrt(Math.max(0, 1 - w * w));
+        for (let c = 0; c < 2; c++) {
+          let x = pads[k]![c]![j]! * w;
+          if (other >= 0) x += pads[other]![c]![j]! * wo;
+          (c ? o.r : o.l)[i] = x * 0.55;
+        }
+      }
+    },
+  },
+
+  /** Score: the roots, warm and low: a long note on each chord, a softer push on bar two. */
+  'score-bass': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.5,
+    render(o) {
+      CHORDS.forEach((c, k) => {
+        const f = mtof(c.root);
+        for (const [at, a] of [[0, 1], [BAR, 0.6], [BAR + BEAT * 2.5, 0.35]] as const) {
+          const osc = new Osc('sine');
+          const sub = new Osc('tri');
+          const t0 = k * 2 * BAR + at;
+          addNote(o, t0, BAR * 1.6, (t) => soft((osc.next(f) + 0.25 * sub.next(f * 2)) * 1.4) * env.hit(t, 0.06, 0.9) * 0.45 * a);
+        }
+      });
+    },
+  },
+
+  /** Score: eighth-note arpeggios through the chord an octave up, ping-pong echo, a little room. */
+  'score-arp': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.3,
+    render(o) {
+      const shape = [0, 1, 2, 3, 2, 1, 3, 2];
+      CHORDS.forEach((c, k) => {
+        for (let e = 0; e < 16; e++) {
+          const m = c.notes[shape[e % 8]!]! + 12 + (e >= 8 && e % 8 === 6 ? 12 : 0);
+          const f = mtof(m);
+          const a = (e % 4 === 0 ? 1 : 0.6) * (e >= 8 ? 0.85 : 1);
+          const osc = new Osc('tri');
+          const fm = new Osc('sine');
+          const lp = new OnePole(3200);
+          const t0 = k * 2 * BAR + e * (BEAT / 2);
+          addNote(o, t0, 1.2, (t) => lp.lp(osc.next(f) * 0.7 + fm.next(f * 2) * 0.3 * env.decay(t, 0.08)) * env.hit(t, 0.002, 0.28) * 0.5 * a, e % 2 ? 0.3 : -0.3);
+        }
+      });
+      loopFx(o.l, o.r, (l, r) => {
+        // dotted-eighth ping-pong: left feeds right and back
+        const dl = new Delay(1, SR);
+        const dr = new Delay(1, SR);
+        const d = BEAT * 0.75 * SR;
+        for (let i = 0; i < l.length; i++) {
+          const el = dl.read(d);
+          const er = dr.read(d);
+          dl.write(l[i]! + er * 0.42);
+          dr.write(r[i]! + el * 0.42);
+          l[i]! += er * 0.35;
+          r[i]! += el * 0.35;
+        }
+        reverb(l, r, { size: 0.8, mix: 0.25, damp: 0.35 });
+      });
+    },
+  },
+
+  /** Score: a slow heartbeat, lub-dub on each bar. */
+  'score-pulse': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.55,
+    render(o) {
+      for (let b = 0; b < 8; b++) {
+        for (const [at, a] of [[0, 1], [BEAT * 0.45, 0.6]] as const) {
+          let ph = 0;
+          addNote(o, b * BAR + at, 0.9, (t) => {
+            // a sine falling 90 → 46 Hz: the thump
+            ph += (46 + 44 * Math.exp(-t / 0.05)) / SR;
+            return Math.sin(TAU * ph) * env.hit(t, 0.004, 0.22) * 0.8 * a;
+          });
+        }
+      }
+    },
+  },
+
+  /** Score: sparse high bells from the D minor pentatonic, far away in a big room. */
+  'score-glow': {
+    dur: LOOP_DUR,
+    loop: true,
+    tail: 0,
+    bus: 'music',
+    gain: 0.22,
+    render(o, r) {
+      const scale = [74, 77, 79, 81, 84, 86, 89];
+      for (let b = 0; b < 32; b++) {
+        if (r() < 0.45) continue;
+        const m = scale[Math.floor(r() * scale.length)]!;
+        const f = mtof(m);
+        const car = new Osc('sine');
+        const mod = new Osc('sine');
+        const t0 = b * BEAT + (r() < 0.3 ? BEAT / 2 : 0);
+        const a = 0.35 + 0.4 * r();
+        addNote(o, t0, 4, (t) => {
+          const x = Math.sin(TAU * car.phase + mod.next(f * 3.5) * 1.2 * env.decay(t, 0.3)) * env.hit(t, 0.004, 1.3);
+          car.next(f);
+          return x * a;
+        }, r() * 1.4 - 0.7);
+      }
+      loopFx(o.l, o.r, (l, r2) => reverb(l, r2, { size: 0.95, mix: 0.55, damp: 0.2, pre: 0.03 }));
+    },
+  },
+
+  // ---------- animation voices and events ----------
+
+  /** Flying through the galaxy (scale): wind and a low drone; its gain and rate follow the camera. */
+  flight: {
+    dur: 4,
+    loop: true,
+    tail: 1,
+    gain: 0.45,
+    render(o, r) {
+      const n = white(r);
+      const pink = new Pink();
+      const bl = new Svf(500, 1.5);
+      const br = new Svf(700, 1.5);
+      const lo = new Osc('saw', r());
+      const lp = new OnePole(180);
+      for (let i = 0; i < o.n; i++) {
+        const t = i / o.sr;
+        bl.set(500 + 250 * Math.sin(TAU * 0.25 * t), 1.5);
+        br.set(700 + 250 * Math.cos(TAU * 0.25 * t), 1.5);
+        const w = pink.next(n());
+        bl.run(w);
+        br.run(pink.next(n()));
+        const d = lp.lp(lo.next(mtof(38))) * 0.5;
+        o.l[i] = bl.band * 1.6 + d;
+        o.r[i] = br.band * 1.6 + d;
+      }
+    },
+  },
+
+  /** A pulsar beam sweeping past us: a short bright zap (remnant). */
+  beam: {
+    dur: 0.6,
+    variants: 3,
+    group: 'accents',
+    gain: 0.3,
+    render(o, r, v) {
+      const n = white(r);
+      const hp = new Svf(3000, 2);
+      const osc = new Osc('sine');
+      const f = 1800 * 2 ** (v * 0.07);
+      for (let i = 0; i < o.n; i++) {
+        const t = i / o.sr;
+        hp.run(n());
+        const x = osc.next(f * (1 - 0.3 * t)) * env.hit(t, 0.002, 0.06) * 0.5 + hp.band * env.hit(t, 0.01, 0.05) * 0.6;
+        put(o, i, x, (v - 1) * 0.3);
+      }
+      reverb(o.l, o.r, { size: 0.7, mix: 0.3, damp: 0.3 });
     },
   },
 });

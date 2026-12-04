@@ -14,7 +14,7 @@ export const prism: SceneDef = {
     { dur: 2.2, hold: 2.5, cues: [{ at: 0.1, sfx: 'shard' }] },
     { dur: 1.8, hold: 3 },
   ],
-  audio: { bed: { use: 'glow', cutoff: (s) => 700 * 2 ** (2.5 * s.p[2]!) } },
+  audio: { bed: { use: 'glow', cutoff: (s) => 700 * 2 ** (2.5 * s.p[2]!) }, music: { pad: 0.7, pulse: 1 } },
   notes: ['A solid appears.', 'Its faces come apart.', 'The light warms.'],
   create({ gfx, text }) {
     const target = gfx.target({ type: 'half', samples: 4, depth: true });

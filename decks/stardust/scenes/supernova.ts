@@ -49,6 +49,13 @@ export const supernova: SceneDef = {
       { use: 'void', gain: (s) => 0.8 - 0.6 * s.p[1]! + 0.5 * s.p[2]! },
       { use: 'nebula', gain: (s) => 0.8 * s.p[2]! },
     ],
+    music: {
+      // tension builds while the core fails; the explosion cuts the music, then only bells drift in
+      pad: (s) => 0.7 * (1 - s.k(2, 0, 0.3)),
+      bass: (s) => (0.5 + 0.5 * s.p[1]!) * (1 - s.k(2, 0, 0.3)),
+      pulse: (s) => (0.4 + 0.6 * s.p[1]!) * (1 - s.k(2, 0, 0.3)),
+      glow: (s) => 0.6 * s.k(2, 2, 6),
+    },
   },
   notes: [
     'У звезды в десять и больше раз тяжелее Солнца путь другой. В её ядре синтез идёт дальше: гелий в углерод, дальше кислород, неон, кремний — слоями, как луковица. И наконец железо.',

@@ -1,5 +1,5 @@
 // Scene contract and the host that runs one scene inside the deck.
-import type { BedRef, PlayOptions, SoundRef } from '../audio/engine';
+import type { BedRef, MusicLevels, PlayOptions, SoundRef, VoiceParams } from '../audio/engine';
 import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { Post, PostSystem } from '../gfx/post';
 import type { View } from '../gfx/view';
@@ -30,13 +30,37 @@ export interface SceneContext {
   fx: Fx;
   /** Deterministic random stream, seeded by scene id (+ optional salt). */
   rng(salt?: number): () => number;
-  /** Sounds for interaction (pointer); beat-timed sounds belong in cues. */
+  /**
+   * Sounds from code: `play` for interaction (pointer), `when` and `voice` for
+   * sounds that follow the animation (call them from `update`). Beat-timed
+   * one-shots belong in cues, looping beds in `SceneDef.audio`.
+   */
   audio: SceneAudio;
+}
+
+export interface WhenOptions extends PlayOptions {
+  /** Also fire while the scene plays backwards (going back a beat; default false). */
+  back?: boolean;
 }
 
 export interface SceneAudio {
   /** Play a sound now (ignored during seeks, captures, before the first gesture and while muted). */
   play(sound: SoundRef, opts?: PlayOptions): void;
+  /**
+   * An animation event: plays `sound` the frame `on` turns true (and re-arms
+   * when it turns false). Call it every update with the condition, e.g.
+   * `audio.when('impact', s.at(2) > 1.4, 'thud')` or a distance crossing a
+   * threshold. Arriving at a pose (entering, going back, seeking) only notes the
+   * condition: a sound plays only for a change the audience watches happen.
+   */
+  when(key: string, on: boolean, sound: SoundRef, opts?: WhenOptions): void;
+  /**
+   * A voice that follows the animation: a looping sound whose gain, rate (pitch),
+   * pan and low-pass cutoff are set this frame. Call it every update while it should
+   * sound; when the scene stops asking it fades out. Mixed by the scene's share of
+   * the screen, like beds (keys are per scene).
+   */
+  voice(key: string, sound: string, params?: VoiceParams): void;
 }
 
 export interface SceneInstance {
@@ -75,8 +99,12 @@ export interface SceneDef {
   beats: BeatDef[];
   /** Speaker notes per beat. */
   notes?: string[];
-  /** Beds (looping sounds) mixed in while the scene is on screen, crossfaded by transitions. */
-  audio?: { bed?: BedRef | readonly BedRef[] };
+  /**
+   * Beds (looping sounds) mixed in while the scene is on screen, crossfaded by
+   * transitions; `music`: levels of the deck's score layers (AudioOptions.score),
+   * numbers or functions of the state, so layers can come in beat by beat.
+   */
+  audio?: { bed?: BedRef | readonly BedRef[]; music?: MusicLevels };
   /**
    * Quality hints. The deck picks each scene's tier from its own measured cost;
    * `tier` is the best tier the scene is ever shown at (a floor, e.g. 2 for a
@@ -93,7 +121,7 @@ export interface HostDeps {
   text: TextSystem;
   post: PostSystem;
   pointer: PointerState;
-  audio: SceneAudio;
+  audio: { play(sound: SoundRef, opts?: PlayOptions): void; quiet(): boolean };
   onCue(scene: SceneHost, beat: number, cue: Cue): void;
 }
 
@@ -110,6 +138,11 @@ export class SceneHost {
   private readonly handoffWarned = new Set<string>();
   /** The scene's beds as a list (empty: none). */
   readonly beds: readonly BedRef[];
+  /** Voices its last update asked for (SceneAudio.voice). */
+  readonly voices = new Map<string, { use: string } & VoiceParams>();
+  /** Last seen condition per `when` key; absent: not seen since the scene was posed. */
+  private readonly edges = new Map<string, boolean>();
+  private readonly audio: SceneAudio;
 
   constructor(
     readonly def: SceneDef,
@@ -124,6 +157,24 @@ export class SceneHost {
     this.fx = createFx(this.gfx, deps.view);
     const bed = def.audio?.bed;
     this.beds = bed === undefined ? [] : typeof bed === 'string' || !Array.isArray(bed) ? [bed as BedRef] : bed;
+    const a = deps.audio;
+    this.audio = {
+      play: (sound, o) => a.play(sound, o),
+      when: (key, on, sound, o) => {
+        const was = this.edges.get(key);
+        this.edges.set(key, on);
+        if (!on || was !== false || a.quiet()) return;
+        if (this.state.dir < 0 && !o?.back) return;
+        a.play(sound, o);
+      },
+      voice: (key, sound, p) => void this.voices.set(key, { use: sound, ...p }),
+    };
+  }
+
+  /** The scene was put at a pose: `when` conditions are noted afresh, voices asked for again. */
+  private posed(): void {
+    this.edges.clear();
+    this.voices.clear();
   }
 
   get ready(): boolean {
@@ -140,7 +191,7 @@ export class SceneHost {
         post: this.post,
         fx: this.fx,
         rng: (salt = 0) => rng(seed ^ Math.imul(salt + 1, 0x9e3779b1)),
-        audio: this.deps.audio,
+        audio: this.audio,
       });
       await inst.init?.();
       this.inst = inst;
@@ -171,12 +222,14 @@ export class SceneHost {
       if (!this.failed) afterRender?.(b);
     }
     resetState(this.state, 0, false);
+    this.posed();
   }
 
   /** Put the scene at `beat` (complete) and run its update, without cues. */
   pose(beat: number): void {
     if (!this.inst) return;
     resetState(this.state, beat, true);
+    this.posed();
     this.guard('update', () => this.inst!.update?.(this.state));
   }
 
@@ -192,11 +245,13 @@ export class SceneHost {
 
   reset(beat: number, fillCurrent: boolean): void {
     resetState(this.state, beat, fillCurrent);
+    this.posed();
   }
 
   step(dt: number): void {
     if (!this.inst) return;
     stepBeats(this.state, this.def.beats, dt, (beat, cue) => this.deps.onCue(this, beat, cue));
+    this.voices.clear();
     this.guard('update', () => this.inst!.update?.(this.state));
   }
 

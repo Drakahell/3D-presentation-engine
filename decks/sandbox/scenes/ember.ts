@@ -14,6 +14,7 @@ export const ember: SceneDef = {
     { dur: 2, hold: 3 },
   ],
   audio: {
+    music: { pad: 1, pulse: (s) => s.p[2]! },
     bed: [
       { use: 'air', gain: (s) => 0.7 * (1 - s.p[2]!), cutoff: 600 },
       { use: 'glow', gain: (s) => 0.3 + 0.7 * s.p[1]!, cutoff: (s) => 600 * 2 ** (3 * s.p[1]!) },

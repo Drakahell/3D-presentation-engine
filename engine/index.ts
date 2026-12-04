@@ -13,9 +13,9 @@ export {
 } from './core/deck';
 export type { Distribution, ProfileReport, SectionStats } from './gfx/profiler';
 export type { GlStats } from './gfx/glstats';
-export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
+export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent, WhenOptions } from './core/scene';
 // Sound definitions and DSP live in '@engine/audio/synth' (also loaded by the synth worker).
-export type { AudioOptions, AudioState, BedRef, PlayOptions, SampleDef, SoundRef, TransitionAudio } from './audio/engine';
+export type { AudioOptions, AudioState, BedRef, MusicClock, MusicLevels, MusicState, PlayOptions, Quantize, SampleDef, ScoreDef, ScoreLayer, SoundRef, TransitionAudio, VoiceParams } from './audio/engine';
 export type { BeatDef, Cue, PointerState, ProfileView, SceneState } from './core/beats';
 export { Emitter } from './core/events';
 export { clamp, ease, hashString, lerp, remap, rng, smoothstep, type Ease } from './core/math';

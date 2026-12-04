@@ -37,6 +37,8 @@ export interface SoundDef {
   tail?: number;
   /** Default bus: 'bed' for loops, else 'sfx'. */
   bus?: Bus;
+  /** Volume group inside its bus (`deck.audio.level(group, v)`); none: straight into the bus. */
+  group?: string;
   /** Linear gain applied when played (default 1). */
   gain?: number;
   /** Seconds of the sound's hit; transitions land it at their `at` (default 0). */
@@ -53,6 +55,12 @@ export interface SoundDef {
 
 export type SoundLib = Record<string, SoundDef>;
 
+/** Seconds of `n` bars at `bpm` with `meter` beats a bar: the length of a score layer (see ScoreDef). */
+export const bars = (n: number, bpm: number, meter = 4): number => (n * meter * 60) / bpm;
+
+/** The tempo at which `n` bars last exactly `samples` samples (PADsynth layers are periodic over a power of two). */
+export const bpmFor = (samples: number, n: number, meter = 4, sr = SR): number => (n * meter * 60 * sr) / samples;
+
 /** Identity helper that types a sound library. */
 export const defineSounds = <T extends SoundLib>(lib: T): T => lib;
 
@@ -63,6 +71,7 @@ export interface SoundMeta {
   dur: number;
   loop: boolean;
   bus: Bus;
+  group?: string;
   gain: number;
   mark: number;
   span: number;
@@ -75,6 +84,7 @@ export function soundMeta(name: string, d: SoundDef): SoundMeta {
     dur: d.dur,
     loop: d.loop === true,
     bus: d.bus ?? (d.loop ? 'bed' : 'sfx'),
+    ...(d.group ? { group: d.group } : {}),
     gain: d.gain ?? 1,
     mark: d.mark ?? 0,
     span: d.span ?? d.dur,

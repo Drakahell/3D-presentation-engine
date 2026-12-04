@@ -46,6 +46,7 @@ export const remnant: SceneDef = {
       { use: 'pulsar', gain: (s) => 0.7 * (1 - s.p[2]!) * s.p[0]! },
       { use: 'void', gain: (s) => 0.4 + 0.6 * s.p[2]!, cutoff: (s) => 1500 - 1100 * s.p[2]! },
     ],
+    music: { pad: 0.4, bass: (s) => 0.5 * (1 - s.p[2]!), glow: (s) => 0.4 + 0.4 * s.p[2]! },
   },
   notes: [
     'Что остаётся от ядра сверхновой? Чаще всего — нейтронная звезда: полторы-две массы Солнца в шаре размером с город. Протоны и электроны вдавлены друг в друга и стали нейтронами.',
@@ -53,7 +54,7 @@ export const remnant: SceneDef = {
     'Если остаток тяжелее примерно трёх Солнц, сжатие не остановит уже ничто. Рождается чёрная дыра.',
     'Из-за горизонта событий не может вырваться даже свет. Мы видим только раскалённый газ вокруг — его изображение изогнуто гравитацией: верх диска виден и над дырой, и под ней.',
   ],
-  create({ gfx, view, text, post }) {
+  create({ gfx, view, text, post, audio }) {
     const world = createWorld(gfx, { fov: 30, view, msaaEncode: true });
     world.focus = [1330, 540];
     const chain = post.chain('deep', { bloom: { strength: 0.45 } });
@@ -156,6 +157,11 @@ export const remnant: SceneDef = {
         axis.set(0, 1, 0).applyEuler(magnetic.rotation).applyAxisAngle(p.set(0, 1, 0), spin);
         toCam.copy(world.camera.position).normalize();
         const facing = Math.abs(axis.dot(toCam)) ** 10;
+        // each time a beam sweeps past us the star flashes: a zap with it, fading as the star falls in
+        const lit = inn * left * Math.max(0, 1 - fall * 2.5);
+        // (the axis never points straight at us: the closest pass is when it lines up with us seen from above)
+        const pass = Math.abs(axis.x * toCam.x + axis.z * toCam.z) / (Math.hypot(axis.x, axis.z) * Math.hypot(toCam.x, toCam.z) + 1e-6);
+        audio.when('beam', lit > 0.2 && pass > 0.97, 'beam', { gain: lit });
         ns.u.uTime.value = s.t;
         ns.u.uBright.value = 3 * inn * (1 + 3 * facing) * left;
         beamU.uI.value = inn * (0.8 + 1.5 * facing) * Math.max(0, 1 - fall * 2.5);

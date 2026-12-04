@@ -33,12 +33,15 @@ export const elements: SceneDef = {
   enter: 'spectrum',
   beats: [
     { dur: 2, hold: 4 },
-    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: 'sparkle' }] },
-    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: 'sparkle' }] },
-    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: 'sparkle' }] },
-    { dur: 1.6, hold: 6, cues: [{ at: 0.1, sfx: 'sparkle' }] },
+    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: { use: 'sparkle', sync: 'beat' } }] },
+    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: { use: 'sparkle', sync: 'beat' } }] },
+    { dur: 1.4, hold: 4, cues: [{ at: 0.1, sfx: { use: 'sparkle', sync: 'beat' } }] },
+    { dur: 1.6, hold: 6, cues: [{ at: 0.1, sfx: { use: 'sparkle', sync: 'beat' } }] },
   ],
-  audio: { bed: [{ use: 'void', gain: 0.6, cutoff: 1800 }, { use: 'choir', gain: (s) => 0.5 * s.p[4]! }] },
+  audio: {
+    bed: [{ use: 'void', gain: 0.6, cutoff: 1800 }, { use: 'choir', gain: (s) => 0.5 * s.p[4]! }],
+    music: { pad: 0.7, arp: 0.8, glow: (s) => 0.4 + 0.6 * s.p[4]! },
+  },
   notes: [
     'Соберём всё вместе. Вот таблица Менделеева — и для каждого элемента спросим: где он появился?',
     'Водород и гелий — почти целиком из Большого взрыва, первых минут Вселенной. Литий, бериллий и бор выбиты космическими лучами из более тяжёлых ядер.',

@@ -450,3 +450,47 @@ export function padsynth(o: PadOptions): Float32Array {
   for (let i = 0; i < n; i++) out[i] = re[i]! * k;
   return out;
 }
+
+// ---------- loops (score layers) ----------
+
+/**
+ * Add a note to a loop: `fn(t)` (seconds since the note's start, returns a
+ * sample) is written from `t0` for `len` seconds, panned, and whatever runs
+ * past the end of the loop wraps to its start, so a decay that crosses the
+ * loop point rings on seamlessly (render with `tail: 0`).
+ */
+export function addNote(
+  o: { readonly n: number; readonly sr: number; readonly l: Float32Array; readonly r: Float32Array },
+  t0: number,
+  len: number,
+  fn: (t: number) => number,
+  p = 0,
+): void {
+  const [gl, gr] = pan(p);
+  const s0 = Math.round(t0 * o.sr);
+  const m = Math.min(o.n, Math.round(len * o.sr));
+  for (let j = 0; j < m; j++) {
+    const x = fn(j / o.sr);
+    const i = (((s0 + j) % o.n) + o.n) % o.n;
+    o.l[i]! += x * gl;
+    o.r[i]! += x * gr;
+  }
+}
+
+/**
+ * Run an effect with memory (reverb, delay, filters) over a loop seamlessly:
+ * `fx` gets the loop twice in a row, and the second copy — whose start has
+ * heard the end of the first — becomes the loop.
+ */
+export function loopFx(l: Float32Array, r: Float32Array, fx: (l: Float32Array, r: Float32Array) => void): void {
+  const n = l.length;
+  const L = new Float32Array(n * 2);
+  const R = new Float32Array(n * 2);
+  L.set(l);
+  L.set(l, n);
+  R.set(r);
+  R.set(r, n);
+  fx(L, R);
+  l.set(L.subarray(n));
+  r.set(R.subarray(n));
+}

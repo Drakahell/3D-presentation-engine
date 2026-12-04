@@ -29,14 +29,17 @@ export const scale: SceneDef = {
     { dur: 3.2, hold: 4, cues: [{ at: 1.4, sfx: 'chime' }] },
     { dur: 1.6, hold: 4 },
   ],
-  audio: { bed: { use: 'void', gain: 0.8, cutoff: (s) => 600 + 2400 * s.p[2]! } },
+  audio: {
+    bed: { use: 'void', gain: 0.8, cutoff: (s) => 600 + 2400 * s.p[2]! },
+    music: { pad: 0.7, glow: (s) => 0.4 + 0.6 * s.p[2]!, arp: (s) => 0.6 * s.p[3]! },
+  },
   notes: [
     'В ясную безлунную ночь вдали от городов глаз различает на всём небе около девяти тысяч звёзд — но одновременно над горизонтом лишь половина.',
     'Отлетим подальше. Все эти звёзды — крошечная окрестность Солнца в нашей Галактике. В Млечном Пути от ста до четырёхсот миллиардов звёзд.',
     'А Галактика — одна из сотен миллиардов галактик в наблюдаемой Вселенной.',
     'Звёзд во Вселенной больше, чем песчинок на всех пляжах Земли. И каждая проходит одну и ту же жизнь — о ней и поговорим.',
   ],
-  create({ gfx, view, text, post, rng }) {
+  create({ gfx, view, text, post, rng, audio }) {
     const world = createWorld(gfx, { fov: 55, near: 0.005, far: 3000, view, msaaEncode: true });
     world.focus = [1250, 560];
     const chain = post.chain('deep', { bloom: { strength: 0.38, threshold: 0.6 } });
@@ -113,6 +116,9 @@ export const scale: SceneDef = {
           ],
           s.p[0]! >= 1 ? 0.15 : 0,
         );
+        // the flights out of the disk and away from the Galaxy: wind that swells and rises with the move
+        const fly = Math.max(Math.sin(Math.PI * s.k(1, 0.2, 3.2)), Math.sin(Math.PI * s.k(2, 0.1, 3.2)), 0.6 * Math.sin(Math.PI * s.k(3, 0, s.durs[3]!)));
+        if (fly > 0.01) audio.voice('flight', 'flight', { gain: fly, rate: 0.85 + 0.4 * fly, cutoff: 700 + 5000 * fly });
         sk.mesh.position.copy(world.camera.position);
         local.position.copy(sun);
         sunDot.position.copy(sun);

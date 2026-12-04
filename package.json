@@ -11,6 +11,7 @@
     "test:visual": "node tools/capture.mjs --test",
     "test:quality": "node tools/quality-test.mjs",
     "test:audio": "node tools/audio-test.mjs",
+    "test:music": "node tools/music-test.mjs",
     "test:show": "node tools/show-test.mjs",
     "test:passes": "node tools/passes-test.mjs",
     "test:temporal": "node tools/temporal-check.mjs",

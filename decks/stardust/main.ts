@@ -1,6 +1,7 @@
 // «Звёздная пыль» — the first real deck: the life of a star, from a cold cloud
 // to the atoms we are made of. 14 scenes, ~20 minutes, Russian.
 import { createDeck } from '@engine';
+import { BPM } from './audio/score';
 import SynthWorker from './audio/synth.worker?worker&inline';
 import { balance } from './scenes/balance';
 import { cloud } from './scenes/cloud';
@@ -29,7 +30,21 @@ const deck = await createDeck({
   title: 'Звёздная пыль',
   scenes: [opening, scale, cloud, protostar, fusion, sun, balance, mass, giant, planetary, supernova, remnant, elements, us],
   transitions: [warp, dust, accrete, eclipse, spectrum],
-  audio: { synth: () => new SynthWorker(), volume: 0.85 },
+  audio: {
+    synth: () => new SynthWorker(),
+    volume: 0.85,
+    // The music (decks/stardust/audio/score.ts): five layers on one clock, levels set per scene.
+    score: {
+      bpm: BPM,
+      layers: {
+        pad: 'score-pad',
+        bass: 'score-bass',
+        arp: { use: 'score-arp', enter: 'beat' },
+        pulse: 'score-pulse',
+        glow: { use: 'score-glow', enter: 'beat' },
+      },
+    },
+  },
   fonts: {
     roles: {
       display: { family: SANS, weight: 300 },

@@ -5,7 +5,10 @@
 //   - does not exceed full scale after its gain (peak <= 1),
 //   - matches the stored hash in tests/audio/<deck>.json (--update stores them).
 //
-// usage: node tools/audio-test.mjs [deck] [--update]
+// usage: node tools/audio-test.mjs [deck] [--update] [--wav a+b,c[:loops]]
+//   --wav  also writes captures/audio/<deck>-<name>.wav to listen to: a sound,
+//          or several mixed with `+` (score layers), each at its gain; `:2`
+//          repeats it (hear the loop point). Comma-separated for several files.
 // Hashes are exact for one JS engine (V8: Node, Chrome, Edge); a changed sound
 // fails until --update accepts it, like a visual baseline.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +18,8 @@ import { fileURLToPath } from 'node:url';
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const update = args.includes('--update');
-const deck = args.find((a) => !a.startsWith('--')) ?? 'sandbox';
+const wavArg = args.includes('--wav') ? args[args.indexOf('--wav') + 1] : null;
+const deck = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--wav') ?? 'sandbox';
 const soundsFile = resolve(repo, 'decks', deck, 'audio', 'sounds.ts');
 if (!existsSync(soundsFile)) {
   console.log(`deck "${deck}" has no audio/sounds.ts: nothing to test`);
@@ -72,6 +76,49 @@ try {
       else if (peak > 1) fail(key, `clips: peak ${peak.toFixed(2)} after gain ${meta.gain}`);
       else if (!update && baseline[key] && baseline[key] !== hashes[key]) fail(key, `changed: hash ${hashes[key]}, stored ${baseline[key]} (--update to accept)`);
       else console.log(`  ok       ${key}  (${info}${!update && !baseline[key] ? ', new: no stored hash' : ''})`);
+    }
+  }
+  if (wavArg) {
+    const takes = {};
+    const render = (name) => (takes[name] ??= renderSound(sounds, name, 0, soundSeed(1, name, 0)));
+    for (const spec of wavArg.split(',')) {
+      const [list, loops = '1'] = spec.split(':');
+      const names = list.split('+');
+      const parts = names.map((n) => {
+        if (!sounds[n]) throw new Error(`--wav: no sound "${n}"`);
+        return { t: render(n), g: soundMeta(n, sounds[n]).gain };
+      });
+      const len = Math.max(...parts.map((p) => p.t.l.length)) * Math.max(1, Number(loops));
+      const pcm = Buffer.alloc(44 + len * 4);
+      let peak = 0;
+      for (let i = 0; i < len; i++) {
+        let l = 0;
+        let r = 0;
+        for (const { t, g } of parts) {
+          const j = i % t.l.length;
+          l += t.l[j] * g;
+          r += (t.r ?? t.l)[j] * g;
+        }
+        peak = Math.max(peak, Math.abs(l), Math.abs(r));
+        pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, l)) * 32767), 44 + i * 4);
+        pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, r)) * 32767), 46 + i * 4);
+      }
+      pcm.write('RIFF', 0);
+      pcm.writeUInt32LE(36 + len * 4, 4);
+      pcm.write('WAVEfmt ', 8);
+      pcm.writeUInt32LE(16, 16);
+      pcm.writeUInt16LE(1, 20);
+      pcm.writeUInt16LE(2, 22);
+      pcm.writeUInt32LE(48000, 24);
+      pcm.writeUInt32LE(48000 * 4, 28);
+      pcm.writeUInt16LE(4, 32);
+      pcm.writeUInt16LE(16, 34);
+      pcm.write('data', 36);
+      pcm.writeUInt32LE(len * 4, 40);
+      const out = resolve(repo, 'captures', 'audio', `${deck}-${names.join('+')}.wav`);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, pcm);
+      console.log(`  wav      ${out}  (${(len / 48000).toFixed(1)} s, peak ${peak.toFixed(2)})`);
     }
   }
 } catch (err) {
