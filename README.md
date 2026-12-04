@@ -32,9 +32,11 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
   animated particles and 1M points, a 2 km procedural field of 170k objects (no culling, no LOD), the same kind
   of field on the world core (`world`: 100k objects of 3 meshes with LOD chains, chunk culling, camera rig,
   generated in a worker), PBR with 8 point lights and a shadow
-  map, 2 000 translucent panes, 200 world-space text blocks, post v2 on a world (`optics`: TAA + GTAO, depth
-  of field, motion blur, volumetric light), the rock belt with impostors (`impostors`); every transition puts
-  two of them on screen.
+  map (`lights`, three's materials) and the same kind of scene on the engine's materials (`pbr`: IBL, static
+  shadow, cascades in flight, a material showcase), 2 000 translucent panes, 200 world-space text blocks, post
+  v2 on a world (`optics`: TAA + GTAO, depth of field, motion blur, volumetric light), the rock belt with
+  impostors (`impostors`, beats 4–5: the lab of `npm run test:impostors`); every transition puts two of them
+  on screen.
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -58,18 +60,26 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   core/scene.ts      scene contract + SceneHost (lazy init, parking, error guard)
   core/beats.ts      beat progress model, k/seg/at helpers, cues
   core/input.ts      keys, click/tap, swipe, right-click, idle cursor
+  core/events.ts     typed event bus (DeckEvents)
+  core/loop.ts       requestAnimationFrame loop (dt capped at 50 ms)
   core/math.ts       clamp/remap/ease/rng
+  core/color.ts      colour parsing shared by gfx and text
   gfx/gfx.ts         renderer, owned targets with parking, shared transient pool, pass, copy, draw, present, compile
-  gfx/post.ts        post chain: bloom, CA, halation, exposure, tonemap, grade, LUT, vignette, grain
+  gfx/post.ts        post chain: world stages (AO, DOF, TAA, motion blur), bloom, CA, halation, exposure,
+                     tonemap, grade, LUT, vignette, grain
+  gfx/lut.ts         3D LUTs: .cube parsing, lutFromFunction
   gfx/quality.ts     dynamic resolution tiers, GPU timer
+  gfx/temporal.ts    temporal core: jitter sequence, history resolve, converged captures
   gfx/view.ts        logical 1920x1080 stage, y-down ortho camera
+  gfx/world.ts       createWorld: 3D scene + camera, HDR MSAA target, world passes, layers, origin; loadTexture
   fx/                transitions: contract, registry, TransitionHost, handoff, fx helpers, geom; cut and fade
   text/              fonts, layout, SDF/coverage glyph atlas, TextBlock, text effects
   audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
-  world/             world core: InstanceSet (chunk grid, LOD), generators + worker, camera rig, tracks;
-                     lights (presets, environment), materials (pbr, custom hooks), shadows (static, cascades)
-  shaderlib/         GLSL library: color, hash, dither, noise, sdf, homography, filter (bicubic sampling),
-                     camera, msaa, instance + instance-fade (InstanceSet materials),
+  world/             world core: InstanceSet (chunk grid, LOD), impostors, generators + worker, camera rig,
+                     tracks; lights (presets, environment), materials (pbr, custom hooks), shadows (static,
+                     cascades), volumetric light (shaders/volume.frag.glsl)
+  shaderlib/         GLSL library: color, tonemap, hash, dither, noise, sdf, homography, filter (bicubic sampling),
+                     camera, msaa, instance + instance-fade (InstanceSet materials), impostor,
                      lighting (GGX/Smith/Schlick/Lambert), ibl, shadow, lights (a world's light in a shader)
   ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
                      runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
@@ -77,11 +87,14 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   gfx/glstats.ts     GL counters for measurements: GPU memory requested, compile time, instances drawn
   dev/               frame addresses, dev HUD, shader hot reload (dev builds only)
 decks/<name>/        one presentation: index.html, main.ts, scenes/, transitions/, audio/, assets/
-tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio, show and pass tests
+tools/               CLI, Vite GLSL-include plugin, dist server, capture / visual tests, stills, audio, show,
+                     pass, temporal and impostor checks, benchmark
 tests/visual/<deck>/ frames.json + baseline PNGs
 tests/audio/<deck>.json  stored hashes of every sound take (npm run test:audio)
 tests/perf/<deck>/   benchmark results per machine and size (npm run bench -- <deck> --save)
 tests/passes/<deck>.json  render-pass count checks over time (npm run test:passes)
+tests/temporal/<deck>.json  PSNR limits of temporal passes and TAA (npm run test:temporal)
+tests/impostors/bench.json  impostor vs mesh limits per size (npm run test:impostors)
 ```
 
 ## Writing a deck
@@ -290,7 +303,8 @@ update(s) { world.rig(s, { pos: [0, 400, 1500], look: [0, 0, 0] }, [{ beat: 1, p
   `{ value }` uniform. Channels missing from `base` start from the target's pose at its first `track()` call.
 - `world.layer({ near, far })`: a scene drawn behind the main one with its own depth range (depth cleared in
   between), following the camera — a planet 10⁶ units away behind a field 1 unit from the eye. Works with
-  `msaaEncode` (the layers' result is encoded again before the next one).
+  `msaaEncode` (the layers' result is encoded again before the next one). `layer.dispose()` also disposes the
+  instance sets added under its scene.
 - `world.origin` (`Vector3`, float64): drawing happens shifted by `-origin`, so positions in shaders stay
   near 0 and keep float32 precision 10⁶ units out. The camera and objects stay in world units; uniforms in
   world units that a shader compares with positions (an eye position for fog) must subtract `origin`.
@@ -359,7 +373,7 @@ render(out) { world.draw(); gfx.copy(world.target, chain.input); vol.render(chai
   upsample; `strength`, `radius` in world units) → `dof` (`aperture` = blur of infinity as a fraction of the frame height, `focus` in world units or `null` for
   the camera's look target from `shots`/`rig`, `maxBlur`, `samples`; half resolution, scatter-as-gather on a
   golden-angle spiral, so a sharp subject keeps its edge and small highlights become bokeh discs) →
-  `taa` (`on`, `clamp`, `frames`, `still`) → `motionBlur` (`shutter` in 60 Hz frames, 0.5 = 180°; camera motion from depth and the camera of the last
+  `taa` (`on`, `clamp`, `frames` = live history length, default 10, `still`) → `motionBlur` (`shutter` in 60 Hz frames, 0.5 = 180°; camera motion from depth and the camera of the last
   two logic steps — not frames, so it does not depend on the refresh rate and seeks reproduce it; objects
   moving on their own are not blurred). Draw the world in the same frame, before `chain.render`.
   The noise patterns of AO and DOF move every frame only with TAA on (it averages them before motion blur);
@@ -453,7 +467,7 @@ create({ gfx, post }) {
 - Captures: the start tier depends on the machine, so pin it (`debug.tier(0)`, or
   `quality: { auto: false, initial: 0 }`); the sandbox's `?t=` does that.
 
-Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` black, M mute,
+Keys: → / space / click next, ← / right-click back, Home/End, F full screen, A auto, `.` or B black, M mute,
 O overview, P presenter window, H help (see Presenting).
 Dev console: `__deck.debug.seek('orbits/2@1.4')`, `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
 `__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),

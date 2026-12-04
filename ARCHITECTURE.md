@@ -1,7 +1,8 @@
 # Движок кинематографичных WebGL-презентаций — архитектура и технический план
 
-> Статус (аудит 2026-11-30): **движок реализован и используется** — этапы 0–8 готовы, этап 9 (3D, детализация,
-> звук) в работе (см. §15); две деки: `decks/sandbox` (стенд) и `decks/stardust` (первая настоящая презентация).
+> Статус (сверено с кодом 2026-12-04): **движок реализован и используется** — этапы 0–8 и 10–15 готовы, от этапа 9
+> остался звук (этап 9b), следующий — 16 (см. §15 и ENGINE_ROADMAP §6); три деки: `decks/sandbox` (стенд),
+> `decks/stardust` (первая настоящая презентация), `decks/bench` (стресс-сцены для замеров).
 > Этот документ описывает **фактическое** устройство; где раздел исходного плана не реализован, это сказано прямо
 > (пометка «не сделано»). Аудит, замеры и план следующих этапов (10+) — в [ENGINE_ROADMAP.md](ENGINE_ROADMAP.md).
 > Референс «The Last Boring Slide.html» использован только как источник технических идей; визуал, переходы и
@@ -37,12 +38,12 @@
 | Слой | Выбор | Почему |
 |---|---|---|
 | Язык | **TypeScript** (strict) | контракты сцен/переходов — это API, типы окупаются |
-| Сборка | **Vite** + плагин single-file (инлайн JS/CSS) + свой плагин инлайна ассетов в base64 | быстрый dev-сервер, HMR, один файл на выходе |
-| GLSL | Файлы `.glsl` + свой `#include`-резолвер на этапе сборки (vite-плагин), минификация шейдеров | читаемые шейдеры, общая библиотека без склейки строк |
+| Сборка | **Vite** + `vite-plugin-singlefile` (инлайн JS/CSS и ассетов; отдельный плагин инлайна не понадобился) | быстрый dev-сервер, HMR, один файл на выходе |
+| GLSL | Файлы `.glsl` + свой `#include`-резолвер на этапе сборки (vite-плагин); в проде вырезаются комментарии и пустые строки, минификации нет | читаемые шейдеры, общая библиотека без склейки строк |
 | 3D | **three.js** (фиксированная версия) — только как «рендерер мешей/камер/материалов» | 3D-сцены, тени, инстансинг без велосипеда |
 | 2D/постэффекты | свой тонкий слой поверх WebGL2-контекста three (fullscreen-pass, render targets) | полный контроль, минимум абстракций |
 | Аудио | Web Audio API + процедурный синтез в **Web Worker** | не блокирует главный поток (в референсе — генераторы с yield) |
-| Тесты | `playwright-core` + установленный Edge/Chrome: визуальная регрессия (`test:visual`), репетиция показа (`test:show`); Node: повторяемость звука (`test:audio`). **Unit-тестов логики нет** (Vitest из плана не подключён) | детерминированный рендер даёт визуальные тесты |
+| Тесты | `playwright-core` + установленный Edge/Chrome: визуальная регрессия (`test:visual`), репетиция показа (`test:show`), счётчик проходов (`test:passes`), качество временного накопления (`test:temporal`), импостеры против меша (`test:impostors`), бенчмарк (`bench`); Node: повторяемость звука (`test:audio`). **Unit-тестов логики нет** (Vitest из плана не подключён) | детерминированный рендер даёт визуальные тесты |
 | Цель браузеров | актуальные Chrome/Edge/Safari/Firefox, WebGL2 | WebGPU — не сейчас; условия пересмотра — ENGINE_ROADMAP.md §5 |
 
 ---
@@ -59,11 +60,15 @@
 │           · Events                                                          │
 │ gfx       Renderer · TargetPool · Pass · PostChain · Present · Quality      │
 │           · World (3D: камера, HDR MSAA-цель, проходы с глубиной) · LUT     │
+│           · Temporal (TAA, временные проходы) · Profiler · GL-статистика    │
+│ world     InstanceSet · LOD · импостеры · генераторы · rig · tracks ·       │
+│           свет · материалы · тени · объёмный свет                           │
 │ text      FontRegistry · GlyphAtlas · TextBlock · TextFX                    │
 │ fx        TransitionHost · Handoff · Fx-хелперы · геометрия (homography,   │
 │           polyClip)                                                         │
 │ shaderlib camera · color · dither · filter · hash · homography · noise ·    │
-│           sdf · tonemap                                                     │
+│           sdf · tonemap · msaa · instance · impostor · lighting · ibl ·     │
+│           shadow · lights                                                   │
 │ audio     AudioEngine · SynthWorker · DSP · Beds · Cue-маршрутизация        │
 │ ui        Presenter (заметки, таймер, обзор, справка) · второе окно ·      │
 │           миниатюры · stills-fallback                                       │
@@ -80,18 +85,19 @@
 ## 3. Модель времени и состояния (core)
 
 ### 3.1 Clock
-- Режимы: `live` (rAF, dt ограничен 50 мс), `fixed` (шаг 1/60 для захвата и тестов), `paused`.
-- Одно глобальное время `t`, у сцены — локальное `scene.t`, у шага — `since[i]`.
-- Все случайности — через сидируемый PRNG (`rng(seed)`), сид = hash(sceneId, beat, ...).
+- Режимы: `live` (rAF, `core/loop.ts`, dt ограничен 50 мс), фиксированные шаги 1/60 (`debug.seek`, `debug.step` —
+  захват и тесты), пауза (`debug.pause`).
+- Одно глобальное время деки, у сцены — локальное `s.t`, у шага — `since[i]`.
+- Все случайности — через сидируемый PRNG: `ctx.rng(salt?)`, сид — id сцены (+ соль).
 
 ### 3.2 Beats (шаги)
-Описание шага: `{ dur, delay?, hold?, label?, page? , notes? }`.
+Описание шага: `{ dur, delay?, hold?, label?, cues? }` (заметки докладчика — `SceneDef.notes`, строка на шаг).
 
 Состояние сцены `SceneState`:
 - `beat` — текущий шаг; `p[i] ∈ [0,1]` — прогресс каждого шага;
 - `dir` — направление последнего перехода по шагам;
 - `enter`, `exit` — прогресс входа/выхода сцены (управляется переходом);
-- `t`, `dt`, `quality`, `pointer`.
+- `t`, `dt`, `n` (число шагов), `durs` (длительности шагов), `since`, `quality`, `reduced`, `pointer`.
 
 Правила обновления (берём идею референса, формализуем):
 - шаги `≤ beat` растут к 1 (пройденные — ускоренно, коэффициент настраиваемый);
@@ -100,9 +106,10 @@
 
 Хелперы анимации для авторов сцен:
 - `s.k(beat, t0, t1, ease)` — 0..1 на отрезке секунд внутри шага;
-- `s.seg(beat, a, b)` — тот же, но в долях прогресса;
-- `s.spring(...)`, `s.stagger(i, n, spread)`;
-- библиотека easing (in/out/io степеней, expo, back, spring, smootherstep).
+- `s.seg(beat, a, b, ease)` — тот же, но в долях прогресса;
+- `s.at(beat)` — секунды, прошедшие в шаге;
+- библиотека `ease` (`core/math.ts`: in/out/io степеней 2–4, expo, back, spring, smooth/smoother).
+  `s.spring(...)` и `s.stagger(...)` из плана не делались (stagger есть у текстовых эффектов).
 
 ### 3.3 Cues (новое по сравнению с референсом)
 Внутри шага можно объявить события по времени: `cues: [{at: 1.2, sfx: 'hit'}, {at: 2, emit: 'burst'}]`
@@ -111,43 +118,47 @@
 Звук и одноразовые эффекты больше не «зашиваются» в update сцены.
 
 ### 3.4 Router / навигация
-- `advance / back / jump(scene, beat) / auto(on)`; URL-хеш `#scene-beat` в обе стороны.
+- `advance / back / jump(scene, beat) / auto(on)`; URL-хеш `#scene/beat` в обе стороны.
 - Во время перехода: повторное «вперёд» ускоряет переход (×k) и ставит шаг в очередь.
 - Переход назад использует тот же переход с инвертированным `p` и сокращённой длительностью
-  (у перехода можно переопределить `reverse: 'mirror' | 'own' | 'fade'`).
+  (у перехода можно переопределить `reverse: 'mirror' | 'own' | <другой переход>`).
 
 ### 3.5 Events
-Шина событий: `move`, `beat`, `transition:start/end`, `cue`, `quality`, `audio`. Подписываются UI,
-аудио, dev-HUD. Сцены не знают про UI.
+Шина событий (`DeckEvents`): `move`, `transition:start/end`, `cue`, `audio`, `auto`, `black`, `quality`,
+`context` (lost/restored), `motion` (reduced motion). Подписываются UI, окно докладчика, dev-HUD. Сцены не
+знают про UI.
 
 ---
 
 ## 4. Контракт сцены
 
 ```
-SceneDef {
-  id, title
-  enter?: TransitionRef          // каким переходом входить (имя + параметры)
+SceneDef {                         // engine/core/scene.ts
+  id, title?
+  enter?: TransitionRef            // каким переходом входить (имя + параметры)
   beats: BeatDef[]
-  hud?: { color, font, alpha } | (s) => ...
-  audio?: { bed?: BedRef, cues?: ... }
+  notes?: string[]                 // заметки докладчика по шагам
+  audio?: { bed?: BedRef | BedRef[] }
+  quality?: { tier?, cost? }       // нижняя граница ступени, стоимость до замера (§5.7)
   create(ctx: SceneContext): SceneInstance
 }
 
 SceneInstance {
-  init?(): Promise<void>           // тяжёлая подготовка (генерация текстур, геометрии)
+  init?(): void | Promise<void>    // тяжёлая подготовка (загрузки, генерация текстур, геометрии)
   enter?(s), exit?(s)              // вход/выход (сброс, запуск частиц)
-  update(s)                        // логика, без рисования
-  render(out: Target, s)           // рисует ГОТОВЫЙ кадр сцены (с собственным пост-эффектом)
-  resize?(view)
-  pointer?(type, x, y, s): boolean // true = событие поглощено (не листать)
+  update?(s)                       // логика, без рисования
+  render(out, s)                   // рисует ГОТОВЫЙ кадр сцены (с собственным пост-эффектом)
+  resize?()                        // цели уже пересозданы под новый размер
+  restore?(): void | Promise<void> // контекст восстановлен: перерисовать запечённое
+  pointer?(e, s): boolean | void   // true = событие поглощено (не листать)
   handoff?: HandoffProvider        // см. §6.3
   dispose?()
 }
 ```
 
-`SceneContext` даёт: `gfx`, `view`, `text`, `post`, `audio`, `rng`, `assets`, `shaderlib`,
-`snapshot(sceneId)` (миниатюра предыдущей сцены) и фабрики общих объектов.
+`SceneContext` даёт: `gfx`, `view`, `text`, `post`, `fx` (хелперы переходов, §6.2), `rng(salt?)`, `audio`
+(`play` для интерактива). `assets`, `shaderlib` и `snapshot(sceneId)` из плана не делались: ассеты —
+импорт модулей, шейдеры — `#include`, миниатюры — у UI (§10).
 
 Принципы:
 - `update` и `render` разделены → headless/seek может «прокрутить» логику без рисования.
@@ -184,8 +195,9 @@ SceneInstance {
   переходов (аналог `f2` в референсе).
 
 ### 5.4 Pass
-`pass(fragmentGlsl, uniforms, {defines, blend})` — полноэкранный треугольник, стандартный
-пролог шейдера (`vUv`, `uRes`, `uTime`, `uPx`). Основа почти всех эффектов.
+`pass(fragmentGlsl, uniforms, { blend, defines, label, temporal, clear })` — полноэкранный треугольник,
+стандартный пролог шейдера (`vUv`, `o`, `uRes`, `uTime`); `temporal` — временной проход (§5.11), `label` —
+секция профайлера. Основа почти всех эффектов.
 
 ### 5.5 PostChain (общий «плёночный» пост-процесс)
 Модульная цепочка, сцена включает нужное:
@@ -201,11 +213,11 @@ motion blur (этап 15, §5.11); объёмный свет — отдельн�
 ```
 нет перехода:   scene.render(A) ──────────────────────────────► Present(A)
 есть переход:   from.render(A), to.render(B) → transition.render(A,B,p) → OUT ─► Present(OUT)
-поверх всего:   HUD (номер страницы, оверлеи UI-слоя на GL), затем Present:
-                дизеринг, глобальный black/fade, (dev: оверлей профилировщика)
+Present:        апскейл ниже масштаба 1 (§5.7), дизеринг, чёрный экран; экранный текст сцены — поверх
+                апскейла в полном разрешении (`sharpText`). UI (обзор, справка, dev-HUD) — DOM поверх канваса
 ```
 - Цвет на входе переходов — **display-referred** (sRGB, RGBA8/half) — переход смешивает «то, что видит
-  зритель». Хелпер `linearize(A)` (+мипы) для физически корректных смешиваний.
+  зритель». `needs: ['linear']` / `fx.prepare(src, { linear, mips })` — для физически корректных смешиваний.
 - Сцена может опубликовать дополнительные каналы (глубина, маска, HDR) через handoff.
 
 ### 5.7 Quality
@@ -238,8 +250,9 @@ motion blur (этап 15, §5.11); объёмный свет — отдельн�
   (позиция + группа, кватернион, масштаб, пользовательские `data`), запись на месте, загрузка только изменённых
   строк. Каждый уровень LOD — один instanced draw call, чей per-instance атрибут — список ссылок (id + фейд)
   в эту текстуру; отсечение и LOD каждый кадр переписывают только списки.
-- **Grid** (`grid.ts`): разреженная сетка чанков (хеш-карта ячеек, сортировка подсчётом за O(n)), бокс и
-  диапазон радиусов на чанк; внутри чанка инстансы упорядочены по убыванию радиуса.
+- **Grid** (`grid.ts`): разреженная сетка чанков (хеш-карта ячеек, раскладка по ячейкам сортировкой подсчётом),
+  бокс и диапазон радиусов на чанк; внутри чанка инстансы упорядочены по убыванию радиуса (сортировка по
+  радиусу — O(n log n), поэтому пересборка 70 000 объектов стоит ~22 мс: массовое движение — в шейдере).
 - **Отсечение и LOD** (в `world.draw()`, с итоговой камерой): боксы чанков против пирамиды (плоские массивы,
   центр + полуразмеры), видимые — от ближних к дальним (ключ «расстояние·2²¹ + индекс», нативная сортировка).
   Уровень — по экранному радиусу в пикселях; вокруг порога — полоса перекрёстного дизер-фейда (хеш пикселя и
@@ -254,7 +267,8 @@ motion blur (этап 15, §5.11); объёмный свет — отдельн�
 - **Rig** (`rig.ts`): камера по центростремительному Catmull-Rom через ключевые позы; параметр — сумма
   прогрессов ключей. **Tracks** (`tracks.ts`): модель `shots` для объектов, групп инстансов и uniform-значений.
 - **Слои** (`world.layer`): сцены позади основной со своими near/far, очистка глубины между ними; с
-  `msaaEncode` результат слоёв перед следующим кодируется заново (проход `world:encode`).
+  `msaaEncode` результат слоёв перед следующим кодируется заново (проход `world:encode`). `layer.dispose()`
+  освобождает и наборы инстансов, добавленные в сцену слоя.
 - **Floating origin** (`world.origin`): отрисовка со сдвигом сцен и камер на `-origin` (float64 на CPU),
   матрицы и позиции в шейдерах — около нуля.
 
@@ -370,17 +384,21 @@ motion blur (этап 15, §5.11); объёмный свет — отдельн�
 
 ### 6.1 Контракт
 ```
-TransitionDef {
+TransitionDef {                     // engine/fx/transition.ts
   id
-  dur: number | (ctx) => number
-  needs?: ['mips' | 'linear' | 'depthA' | 'depthB' | 'handoff:<kind>' | 'msaa' ...]
-  params?: схема параметров (цвет, направление, сид…)
-  create(ctx): {
+  dur: number | ({ params, reverse }) => number
+  reverse?: 'mirror' | 'own' | TransitionRef,  reverseScale?   // §3.4
+  linked?: boolean | { exit?: [a, b], enter?: [a, b] }       // окна p для s.exit / s.enter
+  calm?: TransitionRef | false      // замена при reduced motion (по умолчанию fade)
+  hurry?: number                    // ускорение повторным нажатием (×3,5)
+  needs?: ('mips' | 'linear' | 'handoff:<kind>')[]
+  params?: значения по умолчанию (цвет, направление, сид…)
+  create(ctx: { gfx, view, text, fx }): {
     start?(info)                    // from/to/reverse/params
-    render({A, B, p, out, from, to, time, handoff})
-    end?()
+    render({ A, B, out, p, q, reverse, time, dt, params, a, b, ida, idb, handoff })
+    end?(), restore?(), dispose?()
   }
-  audio?: { cue: 'whoosh', align: 'start'|'peak' }  // звук синхронизирован с dur
+  audio?: { sound, at?, stretch?, reverse? } | SoundRef   // §9
 }
 ```
 - В манифесте: `enter: { use: 'shatter', params: { seed: 4, axis: 'x' } }` — переход параметризуется,
@@ -443,8 +461,9 @@ TransitionDef {
 - Отдаёт **SDF-текстуру блока** для сцен (текст как поле расстояний — объёмные буквы, raymarch).
 
 ### 7.3 TextFX
-Модификаторы — функции `(glyph, out, p)`, комбинируемые: `rise`, `blurIn`, `scatter`, `typewriter`,
-`wave`… — набор свой, открытый. `block.show(p, fx, {by: 'glyph'|'word'|'line', stagger})`.
+Модификаторы — функции `(unit, q, info) => void`, комбинируемые: `fade`, `rise`, `blurIn`, `scatter`,
+`typewriter`, `pop`, `gather`, `lean`, `unfold`, `tint`, `wave` — набор свой, открытый.
+`block.show(p, fx, { by: 'glyph'|'word'|'line'|'block', stagger, order, only, time })`.
 
 ---
 
@@ -459,11 +478,14 @@ TransitionDef {
 - `camera` (лучи и мировые позиции из глубины для `world.pass`, пересечение луча со сферой);
 - `msaa` (кодирование цвета для MSAA-resolve, `msaaEncode`);
 - `instance` / `instance-fade` (материалы InstanceSet: данные инстанса из текстуры, решение LOD у порога,
-  дизер-фейд между уровнями, §5.9);
+  дизер-фейд между уровнями, §5.9); `impostor` (выборка атласа импостеров, §5.11);
 - `lighting` (Surface, GGX/Smith/Шлик/Ламберт, точечные и сферические источники), `ibl` (префильтрованное
   окружение, split-sum), `shadow` (каскады, PCF Пуассона), `lights` (все источники мира + туман, §5.10).
 
 **Не сделано из плана:** `raymarch`, `blur`, `warp`, `grade`, OKLab, blackbody — сцены пишут это у себя. Деки держат свои библиотеки (`decks/stardust/lib/*.glsl`).
+
+Шейдеры подсистем лежат рядом с ними: `engine/gfx/shaders` (copy, present, `post/*` — bloom, composite, GTAO,
+DOF, motion blur, temporal), `engine/world/shaders` (pbr, volume), `engine/fx`, `engine/text`, `engine/ui`.
 
 Сборка: `tools/vite-plugin-glsl.ts` разворачивает `#include` (относительные и из shaderlib), дедуплицирует.
 Dev: GLSL-модули самопринимающие (hot reload без перезагрузки показа). Сцена, упавшая с исключением, дальше
@@ -546,7 +568,11 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
    инстансы. ✅ (этап 10)
 8. **Бенчмарк** `npm run bench -- <deck>` (`tools/bench.mjs`) + стресс-дека `decks/bench`, результаты по машинам —
    `tests/perf/<deck>/`, `--check` ловит регрессии. ✅ (этап 10)
-9. **Не сделано:** инспекторы сцены/камеры/целей, графики — ENGINE_ROADMAP этап 18.
+9. **Проверки этапов 14–15:** `npm run test:passes` (число перерисовок проходов во времени: статичная тень
+   рисуется один раз), `npm run test:temporal` (PSNR временного накопления против эталона полного разрешения:
+   сведённый кадр, живой, одиночный и «в движении»), `npm run test:impostors` (импостеры против меша:
+   площадь силуэта, IoU, «призраки» по размерам). ✅
+10. **Не сделано:** инспекторы сцены/камеры/целей, графики — ENGINE_ROADMAP этап 18.
 
 ---
 
@@ -556,13 +582,15 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
 ```
 /engine
   /core        deck.ts (часы, навигация, кадровый граф, прогрев, качество, потеря контекста, debug-API),
-               scene.ts (контракт + SceneHost), beats.ts, input.ts, events.ts, math.ts, color.ts
+               scene.ts (контракт + SceneHost), beats.ts, input.ts, events.ts, loop.ts, math.ts, color.ts
   /gfx         gfx.ts (renderer, цели с парковкой, транзиентный пул, pass, copy, draw, present, compile), post.ts, lut.ts, quality.ts,
-               view.ts, world.ts (3D-мир, loadTexture), shaders/
+               view.ts, world.ts (3D-мир, loadTexture), temporal.ts (§5.11), profiler.ts, glstats.ts,
+               shaders/ (copy, present, post/*)
   /fx          transition.ts, host.ts, handoff.ts, fx.ts, geom.ts, builtin.ts (cut, fade), shaders/
   /text        fonts, layout, atlas, sdf, block, fx, text, shaders/
   /world       instances.ts (InstanceSet), grid.ts, lod.ts, generators.ts + generate.ts + generate.worker.ts,
-               rig.ts, tracks.ts (§5.9); lights.ts, materials.ts, shadows.ts, shaders/pbr.* (§5.10)
+               rig.ts, tracks.ts (§5.9); lights.ts, materials.ts, shadows.ts, shaders/pbr.* (§5.10);
+               impostor.ts, shaders/volume.frag.glsl (§5.11)
   /shaderlib   *.glsl (§8)
   /audio       engine.ts, worker.ts, synth.ts, dsp.ts
   /ui          show (обзор, справка, уведомления), presenter + link, loader, thumbs, stills, screens, fallback
@@ -573,22 +601,25 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
                scenes/*.ts + *.glsl (сцена — файл, не папка), transitions/, audio/ (sounds.ts,
                synth.worker.ts), lib/ (общие части деки), assets/ (+ CREDITS.md)
 /tools         cli.mjs (dev/build), vite-plugin-glsl.ts, browser.mjs, capture.mjs (захват и визуальные
-               тесты), stills.mjs, audio-test.mjs, show-test.mjs, passes-test.mjs, bench.mjs, serve-dist.mjs
+               тесты), stills.mjs, audio-test.mjs, show-test.mjs, passes-test.mjs, temporal-check.mjs,
+               impostor-check.mjs, bench.mjs, serve-dist.mjs
 /tests         visual/<deck>/ (frames.json + эталоны PNG), audio/<deck>.json (хеши дублей),
-               passes/<deck>.json (проверки числа проходов), perf/<deck>/ (замеры)
+               passes/<deck>.json (проверки числа проходов), temporal/<deck>.json (пороги PSNR),
+               impostors/bench.json (пороги импостеров), perf/<deck>/ (замеры)
 ```
 
 Команды (все работают): `npm run dev -- <deck>`, `build -- <deck> [--stills]` → `dist/<deck>.html`,
-`capture`, `test:visual`, `test:audio`, `test:show`, `test:passes`, `bench`, `typecheck` (см. README.md).
+`capture`, `test:visual`, `test:audio`, `test:show`, `test:passes`, `test:temporal`, `test:impostors`, `bench`,
+`typecheck` (см. README.md).
 
 ---
 
 ## 13. Бюджеты и производительность
 
-| Метрика | Цель | Факт (аудит 2026-11-30, stardust, RTX 5060; методика — ENGINE_ROADMAP §2) |
+| Метрика | Цель | Факт (stardust, RTX 5060; аудит 2026-11-30, обновлено после этапа 15; методика — ENGINE_ROADMAP §2) |
 |---|---|---|
-| Кадр на встроенной графике, 1080p | ≤ 16 мс в сцене, ≤ 16 мс в переходе (две сцены + эффект) | **не измерено** (нет такого стенда). На RTX 5060, 1080p (`npm run bench`, GPU на рабочих частотах): сцены 0,5–2,2 мс (`remnant/3–4` 2,2), `cloud` 9,9–12,5 мс; переходы 1,7–2,9 мс, кроме `scale>cloud` 11,0 и `cloud>protostar` 14,0 мс. 4K (замер аудита живым циклом): `cloud` 51 мс |
-| Размер html | ориентир ≤ 8 МБ | stardust 4,4 МБ (текстуры ~4 МБ), со стоп-кадрами больше; sandbox 0,7 МБ |
+| Кадр на встроенной графике, 1080p | ≤ 16 мс в сцене, ≤ 16 мс в переходе (две сцены + эффект) | **не измерено** (нет такого стенда). На RTX 5060, 1080p (`npm run bench`, GPU на рабочих частотах): сцены 0,5–2,2 мс (`remnant/3–4` 2,2), `cloud` 3,4–3,7 мс (временной проход, этап 15; было 9,9–12,5); переходы 1,7–2,9 мс, `scale>cloud` 3,95 и `cloud>protostar` 5,1 мс (было 11,0 и 14,0). 4K (замер аудита живым циклом, до этапа 15): `cloud` 51 мс |
+| Размер html | ориентир ≤ 8 МБ | stardust 4,4 МБ (текстуры ~4 МБ), со стоп-кадрами больше; sandbox 0,7 МБ; bench 0,8 МБ |
 | Время прогрева | ≤ 5 с для 15 сцен | 2,9 с (1080p), 3,4 с (4K) — этап 12 (было 8,0 / 10,0 с) |
 | Видеопамять | максимум два комплекта целей сцены (переход) + общие цели | запрошено у WebGL (glstats, `npm run bench`) **341–488 МБ в 1080p** (было 867–1160), 1,15 ГБ в 4K в кадре перехода (было 2,05) |
 | CPU кадра | — | 0,1 мс медиана, p95 ≤ 3,8 мс |
@@ -710,7 +741,8 @@ loop, start }`, `?auto&loop`, ждёт, пока открыт обзор. Reduce
 показа — с коротким таймаутом, иначе при долгом прогреве клик «доезжал» после старта)
 - Контент, сцены и переходы под конкретную тему; по ходу — доработка API движка.
 
-**Этап 9 — 3D, детализация, звук** — в работе (по отзыву на первую версию деки: мало 3D, размытость, отступы, звук)
+**Этап 9 — 3D, детализация, звук** — ✅ 3D и детализация готовы; звук вынесен в этап 9b (по отзыву на первую
+версию деки: мало 3D, размытость, отступы, звук)
 - Сделано: модуль `engine/gfx/world.ts` (3D-мир: HDR MSAA-цель с текстурой глубины, планы камеры по битам с
   дрейфом, `focus` — сдвиг проекции под колонку текста, `project` для подписей, проходы с камерой + `shaderlib/camera`),
   `loadTexture`, `TargetOptions.depthTexture`, `SceneState.durs`, `fbmRing` (шум по углу без шва). Текстуры Solar
@@ -755,7 +787,10 @@ ENGINE_ROADMAP §6)
 
 **Этап 15 — Пост v2 и временное сглаживание** — ✅ готово 2026-12-01 (временное ядро и «сведение» захвата,
 временные проходы — `cloud` 3,4 мс вместо ~11; стадии мира в цепочке: GTAO, TAA, DOF, motion blur;
-`world.volume`; импостеры как уровень LOD — §5.11; цифры и отличия от плана в ENGINE_ROADMAP §6)
+`world.volume`; импостеры как уровень LOD — §5.11; цифры и отличия от плана в ENGINE_ROADMAP §6). После этапа:
+mip-safe атлас импостеров (mip-цепочка по видам с сохранением покрытия, зеркальные соседи через шов
+октаэдра) и `npm run test:impostors`; сбой кадра `supernova/3@2.5` не воспроизвёлся (~130 прогонов) —
+ENGINE_ROADMAP §6
 
 **Этапы 16+** (переходы v2 и 3D-handoff, адаптивное качество v2, dev-инструменты v2) — в
 [ENGINE_ROADMAP.md](ENGINE_ROADMAP.md) §6.
