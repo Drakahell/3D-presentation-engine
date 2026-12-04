@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "capture": "node tools/capture.mjs",
     "test:visual": "node tools/capture.mjs --test",
+    "test:quality": "node tools/quality-test.mjs",
     "test:audio": "node tools/audio-test.mjs",
     "test:show": "node tools/show-test.mjs",
     "test:passes": "node tools/passes-test.mjs",

@@ -161,9 +161,10 @@ export interface InstanceSet {
   /**
    * Cull and choose levels for `camera` (world.draw does this). `height`: render
    * height in pixels. An orthographic camera (a shadow map) measures sizes
-   * without perspective: pixels per world unit of its view.
+   * without perspective: pixels per world unit of its view. `bias` multiplies
+   * projected sizes on top of `detail` (the quality profile's LOD bias; default 1).
    */
-  prepare(camera: Camera, height: number): void;
+  prepare(camera: Camera, height: number, bias?: number): void;
   /** The GPU copy is gone (context restored): upload everything on the next draw (world does this). */
   restore(): void;
   /** Bake the impostor atlases that are not baked yet (world.draw and warm-up do this). */
@@ -274,6 +275,8 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
 
   // ---- levels ----
   let pixels = 1;
+  /** LOD bias of the last prepare (quality profile). */
+  let lodBias = 1;
   /** The last prepare() was for an orthographic camera (sizes without distance). */
   let ortho = false;
   let version = 0;
@@ -328,7 +331,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
     u.uInstanceStride!.value = stride;
     u.uInstanceRadius!.value = baseRadius;
     u.uInstancePixels!.value = pixels;
-    u.uInstanceDetail!.value = pixels * set.detail;
+    u.uInstanceDetail!.value = pixels * set.detail * lodBias;
     u.uInstanceOrtho!.value = ortho ? 1 : 0;
     (u.uInstanceModel!.value as Matrix4).copy(obj.matrixWorld);
     (u.uInstanceEye!.value as Vector3).setFromMatrixPosition(camera.matrixWorld);
@@ -590,7 +593,8 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
       root.updateWorldMatrix(true, false);
       return out.applyMatrix4(root.matrixWorld);
     },
-    prepare(camera, height) {
+    prepare(camera, height, bias = 1) {
+      lodBias = bias;
       stats.visibleChunks = 0;
       stats.deciding = 0;
       for (const l of levels) l.n = 0;
@@ -621,7 +625,7 @@ export function createInstanceSet(o: InstanceSetOptions, maxTextureSize: number)
       cam.setFromMatrixPosition(camera.matrixWorld);
       ortho = (camera as OrthographicCamera).isOrthographicCamera === true;
       pixels = (camera.projectionMatrix.elements[5]! * height) / 2;
-      const K = pixels * set.detail;
+      const K = pixels * set.detail * lodBias;
 
       // visible chunks, nearest first, with their distance range
       const pl = planes;

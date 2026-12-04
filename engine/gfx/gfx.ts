@@ -52,6 +52,7 @@ import {
   type TextureDataType,
 } from 'three';
 import type { GlStats } from './glstats';
+import { PROFILES, type Knob, type QualityProfile } from './quality';
 import { Profiler } from './profiler';
 import copyFrag from './shaders/copy.glsl';
 import presentFrag from './shaders/present.glsl';
@@ -200,6 +201,16 @@ export interface Gfx {
   scoped(owner: object): Gfx;
   /** The owner a scoped gfx was made for (a scene host, a transition), null for the deck's own. */
   readonly owner: object | null;
+  /** Quality profile in use (engine/gfx/quality.ts): set by the deck, read by the engine's parts and scenes. */
+  profile: QualityProfile;
+  /**
+   * Note that the owner's output depends on a knob (post stages, volumes,
+   * shadows, LOD, `s.profile`): the quality ladder only takes steps someone on
+   * screen uses. Marks stay until `knobs(owner).clear()`.
+   */
+  use(knob: Knob): void;
+  /** Knobs `owner` (null: the deck's own parts) has used. */
+  knobs(owner: object | null): Set<Knob>;
   /** Shrink (true) or restore (false) every resizable target of `owner`. */
   park(owner: object, parked: boolean): void;
   /** Live render targets and an estimate of their GPU memory (dev HUD). */
@@ -558,10 +569,24 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
 
   const isTarget = (x: RenderTarget | Texture): x is RenderTarget => (x as RenderTarget).isWebGLRenderTarget === true;
 
+  const usage = new WeakMap<object, Set<Knob>>();
+  const rootUsage = new Set<Knob>();
+  const knobsOf = (owner: object | null): Set<Knob> => {
+    if (!owner) return rootUsage;
+    let k = usage.get(owner);
+    if (!k) usage.set(owner, (k = new Set()));
+    return k;
+  };
+
   const api: Gfx = {
     renderer,
     gl,
     owner: null,
+    profile: PROFILES.ultra,
+    use(knob) {
+      knobsOf(this.owner).add(knob);
+    },
+    knobs: knobsOf,
     profiler,
     glstats,
     temporal,

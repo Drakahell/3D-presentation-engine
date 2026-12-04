@@ -328,6 +328,52 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const shared = { ...lights.uniforms, ...shadowUniforms };
   const mat = createMaterials(shared);
   let shadow: ShadowsImpl | null = null;
+  /** What the scene asked for; `shadow` is that under the quality caps (gfx.profile: shadows, shadowSize). */
+  let shadowWant: ShadowOptions | null = null;
+  let shadowKey = '';
+  let shadowRenders = 0;
+  const syncShadow = () => {
+    if (!shadowWant) return;
+    gfx.use('shadows');
+    gfx.use('shadowSize');
+    const cap = gfx.profile;
+    const want = shadowWant;
+    const mode = cap.shadows === 'off' ? null : want.mode === 'csm' && cap.shadows === 'csm' ? 'csm' : 'static';
+    const size = Math.min(Math.max(64, Math.floor(want.size ?? 2048)), cap.shadowSize);
+    const key = mode ? `${mode}:${size}` : 'off';
+    if (key === shadowKey) return;
+    shadowKey = key;
+    if (shadow) shadowRenders += shadow.renders;
+    shadow?.dispose();
+    shadow = mode ? createShadows(gfx, shadowUniforms, new Set(Object.values(shared)), { ...want, mode, size }) : null;
+  };
+  /** The scene's handle: survives the map being rebuilt under other caps. */
+  const shadowFacade: Shadows = {
+    get mode() {
+      return shadow?.mode ?? shadowWant?.mode ?? 'static';
+    },
+    get size() {
+      return shadow?.size ?? 0;
+    },
+    get cascades() {
+      return shadow?.cascades ?? 0;
+    },
+    get renders() {
+      return shadowRenders + (shadow?.renders ?? 0);
+    },
+    get map() {
+      return shadow?.map as Shadows['map'];
+    },
+    invalidate() {
+      shadow?.invalidate();
+    },
+    dispose() {
+      shadowWant = null;
+      shadowKey = '';
+      shadow?.dispose();
+      shadow = null;
+    },
+  };
 
   const world: World = {} as World;
   if (gfx.owner) addOwned(gfx.owner, world);
@@ -459,6 +505,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       // three compiles every material under the scene, hidden objects included
       gfx.renderer.compile(sc, cam);
     }
+    syncShadow();
     shadow?.compile(scene);
   });
 
@@ -482,6 +529,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     try {
       // in render space from here on: lights, the shadow map, culling, the draws
       lights.update(gfx.renderer, origin);
+      syncShadow();
       if (shadow) {
         shadow.render(
           scene,
@@ -493,7 +541,13 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       for (const set of sets) set.bake(gfx.renderer); // impostor atlases not baked yet (normally warm-up did it)
       if (sets.length) {
         gfx.profiler.push('world:cull');
-        for (const set of sets) set.prepare(cameraOf(set.root), target.height);
+        // quality: each unit of LOD bias halves the sizes the level choice sees (sets with levels only)
+        const bias = 2 ** -gfx.profile.lodBias;
+        for (const set of sets) {
+          const lods = set.stats.drawn.length > 1;
+          if (lods) gfx.use('lodBias');
+          set.prepare(cameraOf(set.root), target.height, lods ? bias : 1);
+        }
         gfx.profiler.pop();
       }
       // TAA: shift the projection by this frame's sub-pixel jitter (after shadows and culling,
@@ -604,9 +658,12 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       return set;
     },
     shadows(so) {
-      shadow?.dispose();
-      shadow = so ? createShadows(gfx, shadowUniforms, new Set(Object.values(shared)), so) : null;
-      return shadow;
+      shadowFacade.dispose();
+      if (!so) return null;
+      shadowWant = { ...so };
+      shadowRenders = 0;
+      syncShadow();
+      return shadowFacade;
     },
     layer(lo) {
       const l: WorldLayer = {
@@ -660,9 +717,12 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       return {
         params,
         render(target) {
+          gfx.use('volume');
+          const lvl = gfx.profile.post.volume;
+          if (lvl === 0) return; // quality: no volume (additive, so nothing to fill in)
           u.uDensity!.value = params.density;
           u.uAnisotropy!.value = Math.max(-0.95, Math.min(0.95, params.anisotropy));
-          u.uSteps!.value = Math.max(1, Math.min(128, Math.round(params.steps)));
+          u.uSteps!.value = Math.max(1, Math.min(128, Math.round(lvl === 2 ? params.steps : Math.max(8, params.steps / 2))));
           u.uMaxDist!.value = params.maxDistance ?? camera.far;
           u.uHeight!.value = params.height - origin.y; // render space
           u.uFalloff!.value = params.falloff;
@@ -729,8 +789,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       if (gfx.owner) removeOwned(gfx.owner, world);
       jitterWanted.clear();
       canvas.removeEventListener('webglcontextrestored', onRestored);
-      shadow?.dispose();
-      shadow = null;
+      shadowFacade.dispose();
       lights.dispose();
       for (const set of [...sets]) set.dispose();
       layers.length = 0;

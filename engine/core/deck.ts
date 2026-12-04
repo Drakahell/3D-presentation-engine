@@ -16,7 +16,7 @@ import { createContext, createGfx, type Gfx, type GfxStats, type RenderTarget } 
 import { instrumentGl } from '../gfx/glstats';
 import type { ProfileReport } from '../gfx/profiler';
 import { createPost, type PostOptions } from '../gfx/post';
-import { GpuTimer, Quality, type QualityInfo, type QualityOptions } from '../gfx/quality';
+import { GpuTimer, PROFILES, profileOf, Quality, type Knob, type ProfileName, type QualityInfo, type QualityOptions } from '../gfx/quality';
 import { createView, type View } from '../gfx/view';
 import type { FontOptions } from '../text/fonts';
 import { createText, type Text } from '../text/text';
@@ -158,6 +158,11 @@ export interface DebugState {
   /** Number of quality tiers (0 = best); `pinned` = tier held by debug.tier, else null. */
   tiers: number;
   pinned: number | null;
+  /** Knob each tier lowers (index 0: none), and the knobs the scenes on screen use. */
+  ladder: Knob[];
+  used: Knob[];
+  /** GPU memory the budget counts (bytes) and the ceiling (MB, 0 = none); `tight`: only the current scene keeps its targets. */
+  memory: { bytes: number; budget: number; tight: boolean; floor: number };
   targets: GfxStats;
   audio: AudioState;
   /** Thumbnails made so far, presenter window connected, overview or help open, stills fallback on. */
@@ -235,6 +240,11 @@ export interface Deck {
     step(seconds: number): void;
     /** Pin a quality tier (0 = best); null resumes automatic choice. */
     tier(tier: number | null): void;
+    /**
+     * Pin a quality profile ('ultra', 'high', 'mid', 'low' or a patch over ultra);
+     * null returns to the automatic ladder. `?quality=<name>` does this at start.
+     */
+    quality(p: Parameters<typeof profileOf>[0] | null): void;
     /** Stop (true) or resume the logic; frames keep rendering. Navigating resumes it. */
     pause(on: boolean): void;
     /**
@@ -349,6 +359,14 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   const text = createText(gfx, view, opts.fonts);
   const post = createPost(gfx, opts.post);
   const quality = new Quality(opts.quality);
+  // A manual profile pins it: the URL (?quality=mid; 'auto' = the ladder) wins over the deck's option.
+  {
+    const q = params.get('quality');
+    const manual = q !== null ? (q === 'auto' || q === '' ? null : q in PROFILES ? (q as ProfileName) : null) : (opts.quality?.profile ?? null);
+    if (q && q !== 'auto' && !(q in PROFILES)) console.warn(`[deck] ?quality=${q}: unknown profile (ultra, high, mid, low, auto)`);
+    if (manual) quality.pinProfile(profileOf(manual));
+    gfx.profile = quality.current;
+  }
   const timer = new GpuTimer(gl);
   const maxPixels = opts.maxPixels ?? 3840 * 2160;
   const sharpText = opts.sharpText ?? true;
@@ -475,7 +493,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   const applyQuality = () => {
     resize();
-    for (const h of hosts) h.state.quality = quality.current.detail;
+    gfx.profile = quality.current;
     events.emit('quality', quality.info());
   };
 
@@ -505,9 +523,61 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
 
   const inRun = (h: SceneHost) => th.run !== null && (h === th.run.from || h === th.run.to);
 
+  // The quality ladder takes only steps that something on screen uses (gfx.use marks).
+  quality.used = (k: Knob) => {
+    if (k === 'scale' || k === 'memory' || gfx.knobs(null).has(k)) return true;
+    if (th.run) return gfx.knobs(th.run.from).has(k) || gfx.knobs(th.run.to).has(k);
+    const h = hosts[cur];
+    return h ? gfx.knobs(h).has(k) : true;
+  };
+
+  // ---------- GPU memory budget ----------
+  // WebGL does not tell free VRAM: the profile sets a ceiling (QualityProfile.memory, MB). Over it,
+  // the neighbours are parked too (`tight`), then the render scale steps down (quality.memFloor).
+  const mem = { bytes: 0, tight: false, over: 0, under: 0, check: 0 };
+  const memBytes = () => {
+    const g = gfx.glstats;
+    return g ? g.textures + g.renderbuffers + g.buffers : gfx.stats().bytes;
+  };
+  const memBudget = () => quality.current.memory * 1024 * 1024;
+  const checkMemory = (interval: number) => {
+    mem.check += interval;
+    if (mem.check < 1) return;
+    const dt = mem.check;
+    mem.check = 0;
+    mem.bytes = memBytes();
+    const budget = memBudget();
+    if (budget <= 0 || th.run) return;
+    if (mem.bytes > budget) {
+      mem.under = 0;
+      mem.over += dt;
+      if (!mem.tight) {
+        mem.tight = true;
+        mem.over = 0;
+        updateParking();
+      } else if (mem.over >= 2) {
+        // parking was not enough: a lower render scale (targets shrink with it)
+        const s0 = quality.current.scale;
+        let t = quality.tier;
+        while (t < quality.tiers.length - 1 && quality.tiers[t]!.scale >= s0) t++;
+        if (quality.tiers[t]!.scale < s0 && quality.memory(t)) applyQuality();
+        mem.over = 0;
+      }
+    } else if (mem.bytes < budget * 0.7 && (mem.tight || quality.memFloor > 0)) {
+      mem.under += dt;
+      if (mem.under >= 5) {
+        mem.under = 0;
+        mem.tight = false;
+        quality.memory(0);
+        updateParking();
+      }
+    } else mem.under = 0;
+  };
+
   const updateParking = () => {
+    const reach = mem.tight ? 0 : 1;
     for (const h of hosts) {
-      const keep = Math.abs(h.index - cur) <= 1 || inRun(h);
+      const keep = Math.abs(h.index - cur) <= reach || inRun(h);
       h.park(!keep);
     }
   };
@@ -545,6 +615,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   };
 
   const prewarm = () => {
+    if (mem.tight) return; // over the memory budget: neighbours stay parked
     for (const d of [1, -1]) {
       const h = hosts[cur + d];
       if (!h || h.ready) continue;
@@ -1152,6 +1223,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       const gpuMs = timer.poll();
       if (gpuMs !== null) learnGpu(gpuMs);
     }
+    checkMemory(interval);
     if (quality.frame(interval, th.run !== null)) {
       applyQuality();
       // No GPU timer: remember where frames put this scene (see `settled`).
@@ -1355,6 +1427,12 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
         quality.pin(t);
         applyQuality();
       },
+      quality(p) {
+        pinnedTier = null;
+        quality.pin(null);
+        quality.pinProfile(p === null ? null : profileOf(p));
+        applyQuality();
+      },
       pause(on) {
         paused = on;
       },
@@ -1449,6 +1527,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           quality: quality.info(),
           tiers: quality.tiers.length,
           pinned: pinnedTier,
+          ladder: quality.knobs,
+          used: (['scale', 'detail', 'particles', 'lodBias', 'shadows', 'shadowSize', 'raymarch', 'bloomLevels', 'dof', 'mb', 'ao', 'volume', 'taa'] as Knob[]).filter((k) => quality.used(k)),
+          memory: { bytes: mem.bytes || memBytes(), budget: quality.current.memory, tight: mem.tight, floor: quality.memFloor },
           targets: gfx.stats(),
           audio: audio.state(),
           ui: { thumbs: thumbs.size, presenter: ui?.connected ?? false, modal: ui?.modal ?? false, fallback: stills !== null },

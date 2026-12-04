@@ -312,12 +312,18 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
   /** AO -> DOF -> TAA -> motion blur for one chain; render() returns where the image ends up. */
   function worldStages(owner: Gfx, world: World, p: PostParams) {
     const wv = worldView(world);
-    const unlink = wv.link(() => p.taa.on);
+    // quality caps (gfx.profile.post): 0 = off, 1 = reduced, 2 = as set; each stage in use marks its knob
+    const caps = () => owner.profile.post;
+    const unlink = wv.link(() => p.taa.on && caps().taa);
     let history: History | null = null;
     const work = [owner.transient({ type: 'half' }), owner.transient({ type: 'half' })];
     const half = (): Transient => owner.transient({ type: 'half', scale: 0.5 });
     const aoRaw = half();
     const aoBlur = half();
+    // AO at level 1: quarter resolution
+    const quarter = (): Transient => owner.transient({ type: 'half', scale: 0.25 });
+    const aoRawQ = quarter();
+    const aoBlurQ = quarter();
     const coc = owner.transient({ type: 'half', scale: 0.5, mips: true }); // the gather reads coarser levels
     const blur = half();
     /** A work target other than `busy`. */
@@ -331,9 +337,17 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
         let cur = src;
         const H = src.height;
         // noise of AO and DOF moves every frame only when TAA averages it; still otherwise (no flicker)
-        const seed = p.taa.on ? clock.index : 0;
-        if (p.ao.strength > 0) {
-          const raw = aoRaw.target;
+        const cap = caps();
+        const taa = p.taa.on && cap.taa;
+        const seed = taa ? clock.index : 0;
+        if (p.ao.strength > 0) owner.use('ao');
+        if (p.dof.aperture > 0) owner.use('dof');
+        if (p.taa.on) owner.use('taa');
+        if (p.motionBlur.shutter > 0) owner.use('mb');
+        if (p.ao.strength > 0 && cap.ao > 0) {
+          const full = cap.ao === 2;
+          const raw = (full ? aoRaw : aoRawQ).target;
+          const smooth = (full ? aoBlur : aoBlurQ).target;
           const g = gtao.uniforms;
           g.tDepth!.value = depth;
           (g.uInvProj!.value as Matrix4).copy(wv.invProj);
@@ -342,10 +356,10 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
           g.uFrame!.value = seed;
           gtao.render(raw);
           gtaoBlur.uniforms.tAo!.value = raw.texture;
-          gtaoBlur.render(aoBlur.target);
+          gtaoBlur.render(smooth);
           const a = gtaoApply.uniforms;
           a.tSrc!.value = cur.texture;
-          a.tAo!.value = aoBlur.target.texture;
+          a.tAo!.value = smooth.texture;
           a.tDepth!.value = depth;
           (a.uInvProj!.value as Matrix4).copy(wv.invProj);
           a.uStrength!.value = Math.min(1, p.ao.strength);
@@ -353,7 +367,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
           gtaoApply.render(dst);
           cur = dst;
         }
-        if (p.dof.aperture > 0) {
+        if (p.dof.aperture > 0 && cap.dof > 0) {
           const halfH = H * 0.5;
           const maxCoc = Math.max(0.5, p.dof.maxBlur * halfH);
           const c = dofCoc.uniforms;
@@ -367,7 +381,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
           const gu = dofGather.uniforms;
           gu.tCoc!.value = coc.target.texture;
           gu.uMaxCoc!.value = maxCoc;
-          gu.uSamples!.value = Math.max(4, Math.min(48, Math.round(p.dof.samples)));
+          gu.uSamples!.value = Math.max(4, Math.min(48, Math.round(cap.dof === 2 ? p.dof.samples : Math.max(8, p.dof.samples / 2))));
           gu.uFrame!.value = seed;
           dofGather.render(blur.target);
           const m = dofMerge.uniforms;
@@ -379,18 +393,18 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
         }
         // TAA after AO and DOF: their per-frame noise (slice angles, spiral rotation) averages out in
         // the history; motion blur after it, with a fixed pattern (a moving one would flicker)
-        if (p.taa.on) {
+        if (taa) {
           history ??= createHistory(gfx, owner, 'taa');
           clock.jitter(1, jit);
           taaJit.set(0.5 + jit.h.x, 0.5 + jit.h.y);
           cur = history.resolve({ samples: cur.texture, n: 1, jit: taaJit, depth, reproj: wv.reproj, clamp: p.taa.clamp, frames: p.taa.frames, still: p.taa.still });
         }
-        if (p.motionBlur.shutter > 0 && wv.motion(p.motionBlur.shutter / 60, shutter)) {
+        if (p.motionBlur.shutter > 0 && cap.mb > 0 && wv.motion(p.motionBlur.shutter / 60, shutter)) {
           const u = mb.uniforms;
           u.tSrc!.value = cur.texture;
           u.tDepth!.value = depth;
           (u.uShutter!.value as Matrix4).copy(shutter);
-          u.uSamples!.value = Math.max(2, Math.min(32, Math.round(p.motionBlur.samples)));
+          u.uSamples!.value = Math.max(2, Math.min(32, Math.round(cap.mb === 2 ? p.motionBlur.samples : Math.max(4, p.motionBlur.samples / 2))));
           u.uMaxLen!.value = p.motionBlur.maxLength;
           u.uFrame!.value = 0;
           const dst = next(cur);
@@ -402,7 +416,7 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
       dispose() {
         unlink();
         history?.dispose();
-        for (const t of [...work, aoRaw, aoBlur, coc, blur]) t.dispose();
+        for (const t of [...work, aoRaw, aoBlur, aoRawQ, aoBlurQ, coc, blur]) t.dispose();
       },
     };
   }
@@ -451,8 +465,11 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
                 last.far = options.world!.camera.far;
               } else last.depth = last.near = last.far = undefined;
               const useBloom = params.bloom.strength > 0 || params.halation.amount > 0;
+              if (useBloom) owner.use('bloomLevels');
               // Without bloom only the first level is touched: composite samples it (weight 0), so clear it.
-              for (let i = 0; i < (useBloom ? LEVELS : 1); i++) pyramid[i] = levels[i]!.target;
+              const n = useBloom ? Math.max(1, Math.min(LEVELS, Math.round(owner.profile.post.bloomLevels))) : 1;
+              pyramid.length = n;
+              for (let i = 0; i < n; i++) pyramid[i] = levels[i]!.target;
               if (useBloom) bloom(pyramid, src, params);
               else gfx.clear(pyramid[0]!);
               composite(src, pyramid[0]!, out, params);

@@ -18,6 +18,7 @@ npm run test:show -- sandbox             # dress rehearsal: presenter window, ov
 npm run test:passes -- bench             # render-pass counts over time: a static shadow is drawn once, cascades follow the camera
 npm run test:temporal -- stardust        # temporal passes / TAA: PSNR against a full-resolution reference (tests/temporal)
 npm run test:impostors                   # impostors vs their mesh on the bench lab: silhouette area, IoU, ghosts per size (tests/impostors)
+npm run test:quality                     # adaptive quality stand on the real GPU: sandbox abyss under sandboxLoad(4), order, 60 fps, 5 s recovery, pinned profile
 npm run bench -- stardust                # performance on this machine's GPU: every beat and transition (see below)
 npm run bench -- bench --sections        # the stress deck, with GPU ms per pass
 npm run bench -- stardust --check        # compare with tests/perf/stardust/<machine>@1920x1080.json (--save writes it)
@@ -468,7 +469,33 @@ create({ gfx, post }) {
 - Dynamic resolution: scenes and resizable targets run at the render size = canvas x tier scale;
   below scale 1 `present` upscales edge-directed (EASU-like, one pass: 12 texels, a Lanczos-2-like kernel
   stretched along edges, clamped to the 2x2 texels so it cannot ring) with clamped extra contrast.
-  Tiers go 1 -> 0.5 scale, then `s.quality` drops to 0.75 and 0.5 for scenes to cut steps.
+  Tiers go down a ladder of single steps (below); `s.quality` (detail) drops last, to 0.75 and 0.5.
+- Quality profiles (stage 17): a `QualityProfile` sets every knob — `scale`, `detail` (`s.quality`),
+  `particles` (share to draw), `lodBias` (instance LOD: each unit halves the sizes the level choice sees),
+  `shadows` (`'off' | 'static' | 'csm'`) and `shadowSize`, `post` (`bloomLevels`; `dof`, `mb`, `ao`, `volume`:
+  0 off, 1 reduced — half the taps, AO at quarter resolution, half the volume steps —, 2 as set; `taa`),
+  `raymarch` (step multiplier), `memory` (MB ceiling). Presets `ultra` (nothing capped: tier 0, the frames of
+  before), `high`, `mid`, `low` (`PROFILES`). The automatic ladder starts at `quality.top` (default ultra)
+  and follows `quality.order` (default `DEFAULT_ORDER`: volume, AO, DOF, raymarch, motion blur, then
+  particles, LOD, shadows, and resolution only after them). A step whose knob no scene on screen reads is
+  skipped: scenes and engine parts report what they read (`gfx.use(knob)`; reading `s.profile.*` or
+  `s.quality` does it). Up again with a GPU timer: straight to the best tier that fits with margin, after 3 s of
+  calm (1 s when the GPU time is under 45 % of the budget) — 0.7–2.4 s after the load goes away on the
+  stand; hysteresis per step (a failed probe doubles that step's wait).
+  ```ts
+  update(s) {
+    u.uSteps.value = 96 * s.profile.raymarch;              // honours the raymarch knob
+    points.count = Math.round(N * s.profile.particles);    // and the particles knob
+  }
+  createDeck({ quality: { order: [['ao', 0], ['scale', 0.8], ['particles', 0.5]] } });   // a deck's own order
+  createDeck({ quality: { profile: 'mid' } });              // a fixed profile (no adaptation)
+  ```
+  `?quality=mid` (or `ultra`, `high`, `low`; `auto` = the ladder) pins a profile from the URL, the HUD has a
+  selector, `__deck.debug.quality('low' | { … } | null)` does it from code.
+- Memory budget: over `profile.memory` MB (WebGL bytes when `?debug`/`?profile` counts them, else the
+  render-target estimate) the current scene's neighbours are parked as well and background warm-up stops;
+  still over 2 s later the scale steps down (automatic mode). Below 70 % for 5 s everything comes back. ultra has no ceiling
+  (`quality.memory` sets one for the ladder), high 2048, mid 1024, low 512.
 - The tier belongs to the scene: each scene is timed during the warm-up and gets the best tier its own
   cost fits (shown at once on arrival, start included), a transition the tier both scenes fit together.
   One heavy scene no longer lowers the others: on an RTX 5060 in 4K every stardust scene starts at full
@@ -485,8 +512,8 @@ create({ gfx, post }) {
   frame at canvas resolution (`sharpText`, default on; not during transitions). It always ends up
   above the rest of the frame, so draw text last; text drawn into other targets stays as it is.
   Before a transition the tier drops ahead of time if the two scenes' known costs do not fit.
-  Options: `createDeck({ quality: { fps, tiers, auto, initial }, maxPixels })` (`initial`: a fixed tier
-  for the first scene).
+  Options: `createDeck({ quality: { fps, profile, top, order, memory, tiers, auto, initial }, maxPixels })`
+  (`initial`: a fixed tier for the first scene; `tiers`: the pre-stage-17 ladder of `{ scale, detail }`).
 - Warm-up: before the first frame every scene is initialised (loads overlap), every transition the
   warm-up plays is created, and the programs of every pass and world are created at once
   (`gfx.compile()`: hidden objects included, msaaEncode patches applied) so the driver compiles them in
@@ -506,8 +533,9 @@ O overview, P presenter window, H help (see Presenting).
 Dev console: `__deck.debug.seek('orbits/2@1.4')`, `__deck.jump('orbits', 1)`, `__deck.debug.freeze(0.5)` holds transitions at time progress q,
 `__deck.debug.handoff(false)` makes every handoff absent (to see the fallbacks),
 `__deck.debug.step(2)` runs 2 s of logic in fixed steps, `__deck.debug.tier(3)` pins a quality tier
-(`null` = auto), `__deck.quality()` shows tier and timings. Sandbox: `?load=4` multiplies the raymarch
-steps of `abyss` and `ember` to stress dynamic resolution. The sandbox accepts `?t=2` in the URL for that,
+(`null` = auto), `__deck.debug.quality('mid')` pins a profile, `__deck.quality()` shows tier, profile and
+timings. Sandbox: `?load=4` multiplies the raymarch steps of `abyss` and `ember` to stress dynamic
+resolution; `sandboxLoad(n)` in the console changes it live (`npm run test:quality` drives that). The sandbox accepts `?t=2` in the URL for that,
 so a headless screenshot shows an exact moment (keep `--virtual-time-budget` small or absent: frames
 rendered during it move time on past `t`):
 `msedge --headless=new --window-size=1920,1080 --screenshot=out.png "file:///…/dist/sandbox.html?t=2#type/4"`.

@@ -1,7 +1,7 @@
 // Heavy scene A: raymarched tunnel rendered in scene-linear HDR, finished by a
 // post chain (bloom, halation, AgX, grade, vignette, grain). Uses s.quality.
 import { ease, type SceneDef } from '@engine';
-import { LOAD } from '../lib/params';
+import { LOAD, load } from '../lib/params';
 import frag from './abyss.frag.glsl';
 
 export const abyss: SceneDef = {
@@ -33,6 +33,7 @@ export const abyss: SceneDef = {
         u.uIgnite!.value = ignite;
         u.uWarm!.value = warm;
         u.uDetail!.value = s.quality;
+        u.uLoad!.value = load.value * s.profile.raymarch; // the stand's load, and the profile's raymarch knob
         u.uTime!.value = s.t;
         const p = chain.params;
         p.bloom.strength = 0.12 + 0.5 * ignite;

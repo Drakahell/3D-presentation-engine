@@ -6,6 +6,7 @@
 // Scene code reads progress through helpers (k, seg, at) and never stores
 // "has played" flags itself; one-shot side effects go through cues.
 import type { SoundRef } from '../audio/engine';
+import type { Knob, PostCaps, QualityProfile, ShadowCap } from '../gfx/quality';
 import { clamp, remap, type Ease } from './math';
 
 export interface Cue {
@@ -56,8 +57,14 @@ export interface SceneState {
   exit: number;
   /** Direction of the last beat change. */
   dir: 1 | -1;
-  /** Render quality hint, 1 = full. */
-  quality: number;
+  /** Render quality hint, 1 = full (the profile's `detail`; reading it tells the quality ladder the scene uses it). */
+  readonly quality: number;
+  /**
+   * The quality profile in use (stage 17): `particles` (share to draw), `raymarch`
+   * (step multiplier), `lodBias`, `shadows`, `post` caps… Read the knobs the
+   * scene honours: each read tells the ladder that stepping it helps here.
+   */
+  readonly profile: ProfileView;
   /**
    * The viewer asked for less motion (prefers-reduced-motion, or the deck's
    * reducedMotion option). Transitions already become fades; a scene may also
@@ -80,11 +87,68 @@ export const REWIND = 2.4;
 /** `since` value used for beats that are filled in instantly. */
 const FILLED_SINCE = 1e4;
 
+/** Read-only view of the quality profile that notes which knobs a scene reads. */
+export interface ProfileView {
+  readonly name: string;
+  readonly scale: number;
+  readonly detail: number;
+  readonly particles: number;
+  readonly lodBias: number;
+  readonly shadows: ShadowCap;
+  readonly shadowSize: number;
+  readonly raymarch: number;
+  readonly post: Readonly<PostCaps>;
+}
+
+/** Where a scene state reads its profile, and where reads are reported. */
+export interface ProfileSource {
+  profile(): QualityProfile;
+  use(k: Knob): void;
+}
+
+const FIXED_PROFILE: ProfileSource = {
+  profile: () => ({ name: 'ultra', scale: 1, detail: 1, particles: 1, lodBias: 0, shadows: 'csm', shadowSize: 8192, post: { bloomLevels: 6, dof: 2, mb: 2, ao: 2, volume: 2, taa: true }, raymarch: 1, memory: 0 }),
+  use: () => {},
+};
+
+function profileView(src: ProfileSource): ProfileView {
+  const knob = <K extends 'scale' | 'detail' | 'particles' | 'lodBias' | 'shadows' | 'shadowSize' | 'raymarch'>(k: K) => ({
+    get: () => {
+      src.use(k);
+      return src.profile()[k];
+    },
+    enumerable: true,
+  });
+  const post = {} as PostCaps;
+  for (const k of ['bloomLevels', 'dof', 'mb', 'ao', 'volume', 'taa'] as const) {
+    Object.defineProperty(post, k, {
+      get: () => {
+        src.use(k);
+        return src.profile().post[k];
+      },
+      enumerable: true,
+    });
+  }
+  const v = {} as ProfileView;
+  Object.defineProperties(v, {
+    name: { get: () => src.profile().name, enumerable: true },
+    scale: knob('scale'),
+    detail: knob('detail'),
+    particles: knob('particles'),
+    lodBias: knob('lodBias'),
+    shadows: knob('shadows'),
+    shadowSize: knob('shadowSize'),
+    raymarch: knob('raymarch'),
+    post: { value: post, enumerable: true },
+  });
+  return v;
+}
+
 interface InternalState extends SceneState {
   _fired: boolean[][];
 }
 
-export function createState(beats: BeatDef[], pointer: PointerState): SceneState {
+export function createState(beats: BeatDef[], pointer: PointerState, quality: ProfileSource = FIXED_PROFILE): SceneState {
   if (!beats.length) throw new Error('a scene needs at least one beat');
   const n = beats.length;
   const s: InternalState = {
@@ -98,7 +162,11 @@ export function createState(beats: BeatDef[], pointer: PointerState): SceneState
     enter: 1,
     exit: 0,
     dir: 1,
-    quality: 1,
+    get quality() {
+      quality.use('detail');
+      return quality.profile().detail;
+    },
+    profile: profileView(quality),
     reduced: false,
     pointer,
     _fired: beats.map((b) => new Array<boolean>(b.cues?.length ?? 0).fill(false)),

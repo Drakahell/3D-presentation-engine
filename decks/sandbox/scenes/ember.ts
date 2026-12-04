@@ -1,7 +1,7 @@
 // Heavy scene B: volumetric cloud with light marching, HDR sun, post chain.
 // Paired with `abyss` to check a transition between two heavy scenes.
 import { ease, type SceneDef } from '@engine';
-import { LOAD } from '../lib/params';
+import { LOAD, load } from '../lib/params';
 import frag from './ember.frag.glsl';
 
 export const ember: SceneDef = {
@@ -33,6 +33,7 @@ export const ember: SceneDef = {
         u.uSun!.value = sun;
         u.uBreak!.value = brk;
         u.uDetail!.value = s.quality;
+        u.uLoad!.value = load.value * s.profile.raymarch; // the stand's load, and the profile's raymarch knob
         u.uTime!.value = s.t;
         const p = chain.params;
         p.bloom.strength = 0.08 + 0.35 * sun;

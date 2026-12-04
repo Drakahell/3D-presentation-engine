@@ -116,8 +116,9 @@ export class SceneHost {
     readonly index: number,
     private readonly deps: HostDeps,
   ) {
-    this.state = createState(def.beats, deps.pointer);
     this.gfx = deps.gfx.scoped(this);
+    const g = this.gfx;
+    this.state = createState(def.beats, deps.pointer, { profile: () => g.profile, use: (k) => g.use(k) });
     this.text = deps.text.scoped();
     this.post = deps.post.scoped(this.gfx);
     this.fx = createFx(this.gfx, deps.view);

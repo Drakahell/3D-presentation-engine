@@ -79,6 +79,10 @@ export const particles: SceneDef = {
         live.points.visible = s.beat === 0;
         many.points.visible = s.beat === 1;
         many.points.rotation.y = s.t * 0.05;
+        // the quality profile's particles knob: draw that share (all of them at ultra)
+        const share = s.profile.particles;
+        live.points.geometry.setDrawRange(0, Math.round(50_000 * share));
+        many.points.geometry.setDrawRange(0, Math.round(1_000_000 * share));
         const cam = sh.world.camera;
         cam.position.set(0, 70, 220);
         cam.lookAt(0, 0, 0);

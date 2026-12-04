@@ -1,5 +1,5 @@
 // Heavy test scene A: raymarched gyroid tunnel, scene-linear HDR out (for the
-// post chain). Cost scales with uDetail (s.quality) and uLoad (?load= stress).
+// post chain). Cost scales with uDetail (s.quality) and uLoad (?load= / sandboxLoad stress × s.profile.raymarch).
 #include "hash"
 
 uniform float uIn;     // fly-in, 0..1
@@ -58,6 +58,15 @@ void main() {
     if (t > 28.) break;
   }
 
+  // stress (?load, sandboxLoad): rays above stop early, so more steps cost little; this adds
+  // field evaluations in proportion to the load, invisible, none at load 1 (glow + 0.)
+  int extra = int(max(0., uLoad - 1.) * 96.);
+  float burn = 0.;
+  for (int i = 0; i < 8192; i++) {
+    if (i >= extra) break;
+    burn += map(ro + rd * (.05 + float(i) * .003));
+  }
+  glow += burn * 1e-12;
   vec3 warm = mix(vec3(.35, .55, 1.), vec3(1., .55, .22), uWarm);
   vec3 col = vec3(.004, .005, .012);
   if (hit) {

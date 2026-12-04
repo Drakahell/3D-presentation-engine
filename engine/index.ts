@@ -16,7 +16,7 @@ export type { GlStats } from './gfx/glstats';
 export type { SceneAudio, SceneContext, SceneDef, SceneInstance, ScenePointerEvent } from './core/scene';
 // Sound definitions and DSP live in '@engine/audio/synth' (also loaded by the synth worker).
 export type { AudioOptions, AudioState, BedRef, PlayOptions, SampleDef, SoundRef, TransitionAudio } from './audio/engine';
-export type { BeatDef, Cue, PointerState, SceneState } from './core/beats';
+export type { BeatDef, Cue, PointerState, ProfileView, SceneState } from './core/beats';
 export { Emitter } from './core/events';
 export { clamp, ease, hashString, lerp, remap, rng, smoothstep, type Ease } from './core/math';
 export type {
@@ -113,5 +113,21 @@ export type { FontFaceSpec, FontOptions, FontRole } from './text/fonts';
 export { textFx, type FxInfo, type TextFx, type UnitState } from './text/fx';
 export type { ChainOptions, Post, PostChain, PostOptions, PostParams, PostPreset } from './gfx/post';
 export { identityLut, lutFromFunction, parseCube, type Lut } from './gfx/lut';
-export { DEFAULT_TIERS, type QualityInfo, type QualityOptions, type QualityTier } from './gfx/quality';
+export {
+  buildLadder,
+  DEFAULT_ORDER,
+  PROFILES,
+  profileOf,
+  type Knob,
+  type PostCaps,
+  type PostLevel,
+  type ProfileName,
+  type ProfilePatch,
+  type QualityInfo,
+  type QualityOptions,
+  type QualityProfile,
+  type QualityStep,
+  type QualityTier,
+  type ShadowCap,
+} from './gfx/quality';
 export { defaultLoader, type Loader } from './ui/loader';

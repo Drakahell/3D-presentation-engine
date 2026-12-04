@@ -59,7 +59,10 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       <button data-k="pause" title="pause logic (space still navigates)">pause</button>
       <button data-k="frame" title="one 1/60 s step">+1f</button>
       <button data-k="handoff" title="scene handoff data on/off (off = fallbacks)">handoff</button>
-      <select data-k="tier" title="quality tier"></select>
+      <select data-k="prof3" title="quality profile (manual pins it; auto = the ladder)">
+        <option value="auto">quality auto</option><option value="ultra">ultra</option><option value="high">high</option><option value="mid">mid</option><option value="low">low</option>
+      </select>
+      <select data-k="tier" title="quality tier (a step of the ladder: the knob it lowers)"></select>
       <button data-k="copy" title="copy the frame address">copy address</button>
       <button data-k="prof" title="GPU time per section (1 s windows)">profile</button>
     </div>
@@ -72,6 +75,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   const pair = el('pair') as HTMLSelectElement;
   const q = el('q') as HTMLInputElement;
   const tier = el('tier') as HTMLSelectElement;
+  const preset = el('prof3') as HTMLSelectElement;
   const deckName = (import.meta.env.VITE_DECK as string | undefined) ?? '<deck>';
 
   // --- seeks are async: run one at a time, always the latest wish
@@ -200,6 +204,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     profOut.textContent = lines.join('\n');
   };
   tier.addEventListener('change', () => deck.debug.tier(tier.value === 'auto' ? null : Number(tier.value)));
+  preset.addEventListener('change', () => deck.debug.quality(preset.value === 'auto' ? null : (preset.value as 'ultra' | 'high' | 'mid' | 'low')));
   el('copy').addEventListener('click', () => {
     const a = deck.debug.address();
     void navigator.clipboard?.writeText(a).then(
@@ -224,6 +229,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   q.addEventListener('change', release);
   pair.addEventListener('change', release);
   tier.addEventListener('change', release);
+  preset.addEventListener('change', release);
 
   // --- refresh ~12 times a second
   let raf = 0;
@@ -239,11 +245,15 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     el('beat').textContent = `beat ${s.beat + 1}/${s.beats} · t ${s.t.toFixed(2)} s · deck ${st.time.toFixed(1)} s`;
     el('perf').textContent =
       `${(1000 / Math.max(1, qi.frameMs)).toFixed(0)} fps · ${qi.frameMs.toFixed(1)} ms · gpu ${qi.gpuMs?.toFixed(1) ?? '–'} ms` +
-      ` · tier ${qi.tier} ×${qi.scale} d${qi.detail}${qi.capMs ? ` · cap ${qi.capMs.toFixed(0)} ms` : ''}`;
+      ` · ${qi.manual ? `${qi.profile.name} (manual)` : `tier ${qi.tier}${qi.knob ? ` −${qi.knob}` : ''}`} ×${qi.scale} d${qi.detail}` +
+      `${qi.floor ? ` · floor ${qi.floor}` : ''}${qi.capMs ? ` · cap ${qi.capMs.toFixed(0)} ms` : ''}` +
+      ` · uses ${st.used.join(' ')}`;
     const t = st.targets;
     const g = deck.gfx.glstats; // counters only: no profile report 12 times a second
     const mb = (b: number) => (b / 2 ** 20).toFixed(0);
+    const m = st.memory;
     el('mem').textContent =
+      (m.budget ? `budget ${mb(m.bytes)}/${m.budget} MB${m.tight ? ' (tight)' : ''} · ` : '') +
       `targets ${t.targets} (${t.parked} parked, ${t.pooled} pooled) · ~${mb(t.bytes)} MB` +
       (g ? ` · gl ${mb(g.textures + g.renderbuffers + g.buffers)} MB (tex ${mb(g.textures)}, rb ${mb(g.renderbuffers)}, buf ${mb(g.buffers)})` : '');
     if (profiling && now - profAt > 1000) {
@@ -275,8 +285,10 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     el('pause').classList.toggle('on', st.paused);
     el('handoff').classList.toggle('on', st.handoffs);
     if (tier.options.length !== st.tiers + 1) {
-      tier.innerHTML = `<option value="auto">tier auto</option>` + Array.from({ length: st.tiers }, (_, i) => `<option value="${i}">tier ${i}</option>`).join('');
+      tier.innerHTML =
+        `<option value="auto">tier auto</option>` + Array.from({ length: st.tiers }, (_, i) => `<option value="${i}">tier ${i}${i ? ` −${st.ladder[i]}` : ''}</option>`).join('');
     }
+    if (document.activeElement !== preset) preset.value = qi.manual ? qi.profile.name : 'auto';
     if (document.activeElement !== tier) tier.value = st.pinned === null ? 'auto' : String(st.pinned);
     el('addr').textContent = st.address;
   };
