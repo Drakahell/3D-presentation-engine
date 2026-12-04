@@ -73,7 +73,8 @@ export interface PostParams {
    * points. clamp: history clip in standard deviations (lower = less ghosting,
    * more flicker; a clipped history smooths away highlights thinner than a
    * pixel); 0 = no clip, a linear running mean that keeps them, for held shots
-   * where nothing moves on its own (moving objects ghost); frames: history length;
+   * where nothing moves on its own (moving objects ghost); frames: live history
+   * length in samples per pixel (default 10; temporal passes default to 8);
    * still: in held shots, where the camera did not move, a clip this many times
    * wider and a linear blend (1 = off; ~6 keeps sub-pixel highlights of static
    * scenery, but what changes on its own under a still camera ghosts more).

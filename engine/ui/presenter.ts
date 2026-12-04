@@ -249,6 +249,15 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     } else img.hidden = true;
   };
 
+  // render() runs up to 4×/s (live picture, auto countdown): rebuild a node only
+  // when what it shows changed, so selections in it (the notes) survive
+  const shown = new WeakMap<HTMLElement, string>();
+  const fill = (el: HTMLElement, key: string, build: () => void) => {
+    if (shown.get(el) === key) return;
+    shown.set(el, key);
+    build();
+  };
+
   function render(): void {
     const on = connected() && st !== null;
     root.dataset.presenter = on ? 'connected' : 'waiting';
@@ -263,8 +272,8 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     titleEl.textContent = s.title;
     pos.textContent = `slide ${s.index + 1} / ${s.count} · beat ${s.beat + 1} / ${s.beats}`;
 
-    flags.textContent = '';
-    const flag = (text: string, cls = '') => flags.append(h('span', `flag ${cls}`, text));
+    const want: [string, string][] = [];
+    const flag = (text: string, cls = '') => want.push([text, cls]);
     if (s.auto) flag(s.autoLeft !== null ? `auto ${Math.max(0, Math.ceil(s.autoLeft - (performance.now() - stAt) / 1000))} s` : 'auto', 'hot');
     if (s.black) flag('black', 'warn');
     if (s.sound && s.muted) flag('muted');
@@ -272,6 +281,10 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     if (s.fallback) flag('still images (WebGL lost)', 'warn');
     if (shows() > 1) flag(`${shows()} show windows open — following ${showIsOpener ? 'the one that opened this window' : 'the first one found'}`, 'warn');
     if (s.transitioning) flag('transition');
+    fill(flags, JSON.stringify(want), () => {
+      flags.textContent = '';
+      for (const [text, cls] of want) flags.append(h('span', `flag ${cls}`, text));
+    });
 
     autoBtn.classList.toggle('on', s.auto);
     blackBtn.classList.toggle('on', s.black);
@@ -281,14 +294,19 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
 
     const sceneTitle = (i: number) => scenes[i]?.title ?? scenes[i]?.id ?? `#${i + 1}`;
     const label = (i: number, b: number) => scenes[i]?.beats[b]?.label;
-    nowLabel.innerHTML = '';
-    nowLabel.append('Now', h('b', '', `${sceneTitle(s.index)}${label(s.index, s.beat) ? ` — ${label(s.index, s.beat)}` : ''}`));
+    const nowText = `${sceneTitle(s.index)}${label(s.index, s.beat) ? ` — ${label(s.index, s.beat)}` : ''}`;
+    fill(nowLabel, nowText, () => {
+      nowLabel.innerHTML = '';
+      nowLabel.append('Now', h('b', '', nowText));
+    });
     nowPh.textContent = sceneTitle(s.index);
     setImg(nowThumb, thumbs.get(thumbKey(s.index, s.beat)));
     live.hidden = performance.now() - liveAt > LIVE_MS;
 
-    beatsEl.textContent = '';
-    for (let b = 0; b < s.beats; b++) beatsEl.append(h('i', b < s.beat ? 'done' : b === s.beat ? 'now' : ''));
+    fill(beatsEl, `${s.beat}/${s.beats}`, () => {
+      beatsEl.textContent = '';
+      for (let b = 0; b < s.beats; b++) beatsEl.append(h('i', b < s.beat ? 'done' : b === s.beat ? 'now' : ''));
+    });
 
     let ni = s.index;
     let nb = s.beat + 1;
@@ -296,20 +314,25 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
       ni = s.index + 1;
       nb = 0;
     }
-    nextLabel.innerHTML = '';
+    const setNext = (head: string, what: string) =>
+      fill(nextLabel, `${head}
+${what}`, () => {
+        nextLabel.innerHTML = '';
+        nextLabel.append(head, h('b', '', what));
+      });
     if (ni >= s.count) {
-      nextLabel.append('Next', h('b', '', 'end of the deck'));
+      setNext('Next', 'end of the deck');
       nextPh.textContent = 'end';
       setImg(nextImg, undefined);
     } else {
       const what = ni === s.index ? `beat ${nb + 1} / ${s.beats}${label(ni, nb) ? ` — ${label(ni, nb)}` : ''}` : `slide ${ni + 1}: ${sceneTitle(ni)}`;
-      nextLabel.append(ni === s.index ? 'Next beat' : 'Next slide', h('b', '', what));
+      setNext(ni === s.index ? 'Next beat' : 'Next slide', what);
       nextPh.textContent = sceneTitle(ni);
       setImg(nextImg, thumbs.get(thumbKey(ni, nb)));
     }
 
     const text = scene?.notes?.[s.beat]?.trim() ?? '';
-    notes.textContent = text || 'No notes for this beat.';
+    fill(notes, text, () => (notes.textContent = text || 'No notes for this beat.'));
     notes.classList.toggle('empty', !text);
 
     stripBtns.forEach((b, i) => {

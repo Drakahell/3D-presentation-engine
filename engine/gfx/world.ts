@@ -148,6 +148,7 @@ export interface WorldLayer {
   readonly camera: PerspectiveCamera;
   near: number;
   far: number;
+  /** Removes the layer and disposes the instance sets added under its scene. */
   dispose(): void;
 }
 
@@ -543,7 +544,10 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
         far: lo.far,
         dispose() {
           const i = layers.indexOf(l);
-          if (i >= 0) layers.splice(i, 1);
+          if (i < 0) return;
+          // its instance sets go with it (otherwise they stay culled, by the main camera)
+          for (const set of [...sets]) if (cameraOf(set.root) === l.camera) set.dispose();
+          layers.splice(i, 1);
         },
       };
       layers.push(l);
