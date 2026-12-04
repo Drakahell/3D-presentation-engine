@@ -20,7 +20,7 @@
 // `input` and the bloom pyramid are transient (gfx.ts: frame resources): write
 // `input` in full each frame before blending into it. A scene that builds on
 // last frame's input (feedback) asks for `{ persistent: true }`.
-import { Matrix4, Vector2, Vector3, Vector4 } from 'three';
+import { Matrix4, Vector2, Vector3, Vector4, type Texture } from 'three';
 import { parseColor, type ColorLike, type Rgb } from '../core/color';
 import type { Gfx, RenderTarget, TargetOptions, Transient } from './gfx';
 import { identityLut, type Lut } from './lut';
@@ -135,9 +135,21 @@ export interface PostOptions {
   presets?: Record<string, PostPreset>;
 }
 
+/** The linear image the last chain of a scope rendered (the scene's automatic 'hdr' handoff). */
+export interface PostLast {
+  texture: Texture;
+  exposure: number;
+  depth?: Texture;
+  near?: number;
+  far?: number;
+}
+
 export interface PostSystem {
-  /** Post whose chains allocate targets through `gfx` (a scene's scoped gfx); dispose() frees them all. */
-  scoped(gfx: Gfx): Post & { dispose(): void };
+  /**
+   * Post whose chains allocate targets through `gfx` (a scene's scoped gfx); dispose() frees them all.
+   * `last()`: what the scope's last chain rendered in this frame, before bloom and tone mapping (null: none this frame).
+   */
+  scoped(gfx: Gfx): Post & { dispose(): void; last(): PostLast | null };
   /** Deck time, for animated grain (keeps captures deterministic). */
   setTime(t: number): void;
   dispose(): void;
@@ -398,8 +410,12 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
   return {
     scoped(owner: Gfx) {
       const live = new Set<PostChain>();
+      const last: PostLast & { frame: number } = { texture: null as unknown as Texture, exposure: 1, frame: -1 };
       return {
         preset,
+        last() {
+          return last.frame === gfx.temporal.frame ? last : null;
+        },
         dispose() {
           for (const c of [...live]) c.dispose();
         },
@@ -425,6 +441,15 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
             render(out, src = chain.input) {
               gfx.profiler.push('post');
               if (stages) src = stages.render(src);
+              last.texture = src.texture;
+              last.exposure = 2 ** params.exposure;
+              last.frame = gfx.temporal.frame;
+              const wv = options.world ? worldView(options.world) : null;
+              if (wv?.depth && wv.frame === gfx.temporal.frame) {
+                last.depth = wv.depth;
+                last.near = options.world!.camera.near;
+                last.far = options.world!.camera.far;
+              } else last.depth = last.near = last.far = undefined;
               const useBloom = params.bloom.strength > 0 || params.halation.amount > 0;
               // Without bloom only the first level is touched: composite samples it (weight 0), so clear it.
               for (let i = 0; i < (useBloom ? LEVELS : 1); i++) pyramid[i] = levels[i]!.target;

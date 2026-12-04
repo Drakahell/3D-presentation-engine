@@ -188,9 +188,21 @@ export class TransitionHost {
   render(A: RenderTarget, B: RenderTarget, OUT: RenderTarget, time: number, dt: number): RenderTarget {
     const r = this.run!;
     const [a, b, p] = this.ordered(r);
+    const t = { p, q: r.q, reverse: r.reverse, time, dt };
+    if (r.inst.before) {
+      this.sides = [a, b];
+      this.cache.clear();
+      try {
+        r.inst.before({ ...t, params: r.params, a: a.state, b: b.state, ida: a.def.id, idb: b.def.id, handoff: this.reader });
+      } catch (err) {
+        console.error(`[deck] transition "${r.def.id}" before failed`, err);
+      } finally {
+        this.sides = null;
+      }
+    }
     a.render(A);
     b.render(B);
-    this.draw(r.def, r.inst, r.params, A, B, OUT, { p, q: r.q, reverse: r.reverse, time, dt }, a, b);
+    this.draw(r.def, r.inst, r.params, A, B, OUT, t, a, b);
     return OUT;
   }
 

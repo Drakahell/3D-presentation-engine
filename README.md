@@ -37,6 +37,9 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
   v2 on a world (`optics`: TAA + GTAO, depth of field, motion blur, volumetric light), the rock belt with
   impostors (`impostors`, beats 4–5: the lab of `npm run test:impostors`); every transition puts two of them
   on screen.
+- `fxlab` — the transition library on a stand (stage 16): 9 scenes (a gallery with a window, a particle swarm,
+  instanced crystals, titles, four flat looks), each library transition between neighbours that hand it what it
+  reads; `swarm > crystals` is the reference where particles of A become geometry of B.
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -209,6 +212,37 @@ export const ripple: TransitionDef = {
   `polyClip`, `polyArea`, `polyCentroid`.
 - Sandbox references: `lens` (point + palette, mips), `silhouette` (mask + blur), `splinter`
   (polyClip shards in 3D, point, `reverse: 'own'`), `veil`.
+- 3D handoffs (stage 16): `camera` (a world, + look point; the value is the pose: `pos`, `quat`, `fov`,
+  `near`, `far`, `look`), `instances` (world positions of many things, + linear colours, sizes, a matrix;
+  `instanceHandoff(set, world, { max, color, size })` builds one from an InstanceSet), `hdr` (the frame in
+  linear light before tone mapping, exposure, + depth), `portal` (4 world corners of a window: tl, tr, br, bl,
+  facing the viewer), `mesh` (geometry + matrix + world). A scene gives `camera` (its first world) and `hdr`
+  (`post.last()`) without a provider; a provider of the same kind replaces them, null means none.
+- `before(frame)` runs each frame before A and B are drawn (same fields as `render` without targets): steer
+  the scenes' cameras there with `world.steer({ pos, quat | look, fov, roll })`, a pose for the next draw only
+  — the scene's own camera is restored after it. `phase`, `stagger`, `timeline({ fly: [0, 0.9, io3] })(p)`
+  (`engine/fx/timeline.ts`) give named eased windows of p.
+
+### Transition library (`engine/fx/library`, optional)
+
+```ts
+import { library } from '@engine/fx/library';         // or { portal, morph, … }
+createDeck({ transitions: [...library], scenes: [a, { ...b, enter: { use: 'morph', params: { swirl: 1 } } }] });
+```
+
+| id | what happens | handoffs (else a fallback) | params |
+|---|---|---|---|
+| `liquid` | B pours in as ink, simulated in `fx.flow`; back: `'own'` | point, palette | `steps` 96, `seed` |
+| `shatter` | Voronoi shards (dense at the impact) burst past the viewer; `mode: 'gather'` | point, palette | `cells` 42, `seed`, `spread`, `mode` |
+| `portal` | A's camera flies through a window of its world into B | portal, camera, hdr, point | `pull` 0.6 |
+| `morph` | A's items fly to B's: instances, else mesh surface, else particles, else a grid of the frame | instances, mesh, particles | `max`, `samples`, `grid`, `seed`, `swirl`, `gain` |
+| `ripple` | a ring wave from a point opens B | point, palette | `rings` 4, `amp` |
+| `fold` | the frame pleats into strips and swings away about a hinge | palette, point | `strips` 7, `from` ('auto', 'left', 'right') |
+| `dissolve` | burns away along noise, A's mask last, the edge flares with A's light | hdr, mask, palette | `scale`, `seed`, `edge` |
+| `pixelate` | blocks grow from a point, flip and resolve into B | point, palette | `size` 48, `quantise` |
+
+Every one works with and without its handoffs, both ways, hurried and scrubbed (liquid replays its
+simulation to any p, so it is deterministic too). The `fxlab` deck shows each between fitting neighbours.
 
 ## 3D worlds
 
@@ -570,7 +604,8 @@ main thread, +11 KB in the built file.
 
 **Frame addresses** name any reproducible frame: `orbits` / `orbits/2` (end of beat 2),
 `orbits/2@1.25` (1.25 s after beat 2 started, delay included), `orbits>prism@0.4` (the transition at time
-progress 0.4), `prism>orbits@0.4` (the same pair going back). `deck.debug.seek(address)` reaches it in fixed
+progress 0.4), `prism>orbits@0.4` (the same pair going back); in `capture` and `frames.json` a `#fallback`
+suffix renders the frame with handoffs off (`debug.handoff(false)`). `deck.debug.seek(address)` reaches it in fixed
 1/60 s steps from a reset with deck time 0 (earlier beats complete, the leaving scene of a transition at
 the end of its last beat), so the same address always gives the same pixels; a seeked transition is held
 until the presenter navigates. `debug.pause(on)`, `debug.address()`, `debug.capture()` (PNG data URL of a

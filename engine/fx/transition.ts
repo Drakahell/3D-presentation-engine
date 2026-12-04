@@ -62,6 +62,9 @@ export interface TransitionFrame {
   handoff: HandoffReader;
 }
 
+/** What `before` sees: the frame without its images (the scenes have not rendered yet). */
+export type BeforeFrame = Omit<TransitionFrame, 'A' | 'B' | 'out'>;
+
 export interface StartInfo {
   reverse: boolean;
   params: TransitionParams;
@@ -71,6 +74,12 @@ export interface StartInfo {
 
 export interface TransitionInstance {
   start?(info: StartInfo): void;
+  /**
+   * Every frame of a run, after the scenes' logic and before they render:
+   * steer their cameras here (`handoff.get('camera', side).world.steer(pose)`),
+   * so A and B arrive already drawn from the transition's viewpoint.
+   */
+  before?(frame: BeforeFrame): void;
   render(frame: TransitionFrame): void;
   /** The run finished (or was cut short). */
   end?(): void;

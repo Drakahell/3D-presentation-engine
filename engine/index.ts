@@ -20,6 +20,7 @@ export type { BeatDef, Cue, PointerState, SceneState } from './core/beats';
 export { Emitter } from './core/events';
 export { clamp, ease, hashString, lerp, remap, rng, smoothstep, type Ease } from './core/math';
 export type {
+  BeforeFrame,
   StartInfo,
   TransitionContext,
   TransitionDef,
@@ -33,8 +34,16 @@ export type {
 export { cut, fade } from './fx/builtin';
 export type { BlurOptions, Flow, Fx, PrepareOptions } from './fx/fx';
 export { polyArea, polyCentroid, polyClip, quadToSquare, squareToQuad } from './fx/geom';
+export { phase, stagger, timeline, type Phase } from './fx/timeline';
+export { instanceHandoff } from './fx/handoff';
 export type {
+  HandoffCamera,
+  HandoffCameraValue,
   HandoffDepth,
+  HandoffHdr,
+  HandoffInstances,
+  HandoffMesh,
+  HandoffPortal,
   HandoffInfo,
   HandoffKind,
   HandoffMask,
@@ -57,6 +66,7 @@ export {
   loadTexture,
   type Pose,
   type Shot,
+  type SteerPose,
   type TextureOptions,
   type Vec3,
   type World,

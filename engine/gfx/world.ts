@@ -41,6 +41,7 @@ import {
   LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
+  Quaternion,
   NoBlending,
   NoColorSpace,
   NormalBlending,
@@ -68,6 +69,7 @@ import { createMaterials, type Materials } from '../world/materials';
 import { createShadows, createShadowUniforms, type ShadowOptions, type Shadows, type ShadowsImpl } from '../world/shadows';
 import { rigPose, rigState, type RigKey, type RigPose } from '../world/rig';
 import type { Gfx, Pass, PassOptions, RenderTarget, Rgba } from './gfx';
+import { addOwned, removeOwned } from './owned';
 import type { View } from './view';
 
 export type Vec3 = readonly [number, number, number];
@@ -141,6 +143,20 @@ export interface Volume {
   dispose(): void;
 }
 
+/**
+ * A camera pose imposed from outside the scene for one draw (World.steer):
+ * transitions fly a scene's camera (engine/fx: 'camera' and 'portal' handoffs).
+ * `look` (a point) or `quat` orients it; neither keeps the orientation.
+ */
+export interface SteerPose {
+  pos: Vec3 | Vector3;
+  look?: Vec3 | Vector3;
+  quat?: Quaternion;
+  fov?: number;
+  /** Roll about the view axis, radians (with `look`). */
+  roll?: number;
+}
+
 /** A depth range of its own (see World.layer). */
 export interface WorldLayer {
   readonly scene: Scene;
@@ -189,6 +205,15 @@ export interface World {
   focus: readonly [number, number] | null;
   /** Render into `target` (clears first): layers, then the main scene; culls instance sets for the camera. */
   draw(): void;
+  /**
+   * Draw the next `draw()` from this pose instead of the camera's (null: cancel).
+   * Used once: the camera itself is left as the scene posed it, so the scene's
+   * own logic, `project` and the next frame are unaffected. Transitions call it
+   * every frame they steer (TransitionInstance.before).
+   */
+  steer(pose: SteerPose | null): void;
+  /** Distance from the camera to its look target as shots / rig last posed it (null: unknown). */
+  readonly lookDist: number | null;
   /**
    * Many objects from a few meshes, culled by chunk and drawn with screen-size
    * LOD (engine/world/instances.ts). Added to `parent` (default: the scene; a
@@ -265,6 +290,7 @@ export interface WorldView {
 
 const views = new WeakMap<World, WorldView>();
 
+
 /** The post-chain view of a world (see WorldView). */
 export function worldView(world: World): WorldView {
   const v = views.get(world);
@@ -304,6 +330,11 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   let shadow: ShadowsImpl | null = null;
 
   const world: World = {} as World;
+  if (gfx.owner) addOwned(gfx.owner, world);
+  /** Pose for the next draw only (steer), and the camera's own pose kept meanwhile. */
+  let steering: SteerPose | null = null;
+  const kept = { pos: new Vector3(), quat: new Quaternion(), up: new Vector3(), fov: 35 };
+  const steerTo = new Vector3();
 
   // ---- post-chain view: jitter, reprojection, camera motion (WorldView) ----
   const clock = gfx.temporal;
@@ -431,7 +462,89 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     shadow?.compile(scene);
   });
 
+  /** The draw itself (world.draw wraps it with a steered pose). */
+  const drawNow = () => {
+    syncCamera();
+    const target = getTarget();
+    vpDraw.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    let jitter = false;
+    for (const wants of jitterWanted) jitter ||= wants();
+    for (const l of layers) {
+      const c = l.camera;
+      c.position.copy(camera.position);
+      c.quaternion.copy(camera.quaternion);
+      c.fov = camera.fov;
+      c.near = l.near;
+      c.far = l.far;
+      fit(c);
+    }
+    shift(true);
+    try {
+      // in render space from here on: lights, the shadow map, culling, the draws
+      lights.update(gfx.renderer, origin);
+      if (shadow) {
+        shadow.render(
+          scene,
+          camera,
+          sets.filter((set) => cameraOf(set.root) === camera),
+          lights.directional[0],
+        );
+      }
+      for (const set of sets) set.bake(gfx.renderer); // impostor atlases not baked yet (normally warm-up did it)
+      if (sets.length) {
+        gfx.profiler.push('world:cull');
+        for (const set of sets) set.prepare(cameraOf(set.root), target.height);
+        gfx.profiler.pop();
+      }
+      // TAA: shift the projection by this frame's sub-pixel jitter (after shadows and culling,
+      // which must not see it: cascades would re-render every frame)
+      if (jitter) {
+        clock.jitter(1, jit);
+        for (const c of [camera, ...layers.map((l) => l.camera)]) {
+          const e = c.projectionMatrix.elements;
+          e[8]! += (2 * jit.h.x) / target.width;
+          e[9]! += (2 * jit.h.y) / target.height;
+          c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+        }
+      }
+      view.proj.copy(camera.projectionMatrix);
+      view.invProj.copy(camera.projectionMatrixInverse);
+      const order = [...layers.map((l) => [l.scene, l.camera] as const), [scene, camera] as const];
+      order.forEach(([sc, cam], i) => {
+        const first = i === 0;
+        if (encoder) encoder.draw(gfx, sc, cam, target, first ? clearEnc : null);
+        else {
+          if (!first) clearDepth(gfx, target);
+          gfx.draw(sc, cam, target, first ? { color: clear, label: 'world' } : { clear: false, label: 'world' });
+        }
+      });
+      // passes reconstruct render-space positions (from the depth as drawn: jitter included)
+      if (shifted.length || jitter) invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
+      // Reprojection for temporal passes and TAA, in world space, between the frames without their
+      // jitter: histories hold pixel centres, so a still camera maps every pixel onto itself (with the
+      // jitter in it, the history would be resampled a fraction of a pixel off every frame and blur).
+      vpDrawInv.copy(vpDraw).invert();
+      if (prevFrame === clock.frame - 1) view.reproj.multiplyMatrices(vpPrev, vpDrawInv);
+      else view.reproj.identity();
+      vpPrev.copy(vpDraw);
+      prevFrame = clock.frame;
+      view.depth = target.depthTexture;
+      view.frame = clock.frame;
+      for (const p of passes) {
+        const u = p.uniforms;
+        u.tScene!.value = target.texture;
+        u.tDepth!.value = target.depthTexture;
+        (u.uCamPos!.value as Vector3).copy(camera.position);
+        u.uNear!.value = camera.near;
+        u.uFar!.value = camera.far;
+      }
+    } finally {
+      shift(false);
+    }
+  };
+
   Object.defineProperty(world, 'target', { get: getTarget, enumerable: true });
+  Object.defineProperty(world, 'lookDist', { get: () => view.lookDist, enumerable: true });
   return Object.assign(world, {
     scene,
     camera,
@@ -440,83 +553,42 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     sets,
     lights,
     mat,
+    steer(pose) {
+      steering = pose;
+    },
     draw() {
-      syncCamera();
-      const target = getTarget();
-      vpDraw.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      let jitter = false;
-      for (const wants of jitterWanted) jitter ||= wants();
-      for (const l of layers) {
-        const c = l.camera;
-        c.position.copy(camera.position);
-        c.quaternion.copy(camera.quaternion);
-        c.fov = camera.fov;
-        c.near = l.near;
-        c.far = l.far;
-        fit(c);
+      const steered = steering;
+      steering = null;
+      if (steered) {
+        kept.pos.copy(camera.position);
+        kept.quat.copy(camera.quaternion);
+        kept.up.copy(camera.up);
+        kept.fov = camera.fov;
+        const p = steered.pos;
+        if (p instanceof Vector3) camera.position.copy(p);
+        else camera.position.set(p[0], p[1], p[2]);
+        if (steered.quat) camera.quaternion.copy(steered.quat);
+        else if (steered.look) {
+          const l = steered.look;
+          if (l instanceof Vector3) steerTo.copy(l);
+          else steerTo.set(l[0], l[1], l[2]);
+          const r = steered.roll ?? 0;
+          camera.up.set(Math.sin(r), Math.cos(r), 0);
+          camera.lookAt(steerTo);
+        }
+        if (steered.fov !== undefined) camera.fov = steered.fov;
       }
-      shift(true);
       try {
-        // in render space from here on: lights, the shadow map, culling, the draws
-        lights.update(gfx.renderer, origin);
-        if (shadow) {
-          shadow.render(
-            scene,
-            camera,
-            sets.filter((set) => cameraOf(set.root) === camera),
-            lights.directional[0],
-          );
-        }
-        for (const set of sets) set.bake(gfx.renderer); // impostor atlases not baked yet (normally warm-up did it)
-        if (sets.length) {
-          gfx.profiler.push('world:cull');
-          for (const set of sets) set.prepare(cameraOf(set.root), target.height);
-          gfx.profiler.pop();
-        }
-        // TAA: shift the projection by this frame's sub-pixel jitter (after shadows and culling,
-        // which must not see it: cascades would re-render every frame)
-        if (jitter) {
-          clock.jitter(1, jit);
-          for (const c of [camera, ...layers.map((l) => l.camera)]) {
-            const e = c.projectionMatrix.elements;
-            e[8]! += (2 * jit.h.x) / target.width;
-            e[9]! += (2 * jit.h.y) / target.height;
-            c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
-          }
-        }
-        view.proj.copy(camera.projectionMatrix);
-        view.invProj.copy(camera.projectionMatrixInverse);
-        const order = [...layers.map((l) => [l.scene, l.camera] as const), [scene, camera] as const];
-        order.forEach(([sc, cam], i) => {
-          const first = i === 0;
-          if (encoder) encoder.draw(gfx, sc, cam, target, first ? clearEnc : null);
-          else {
-            if (!first) clearDepth(gfx, target);
-            gfx.draw(sc, cam, target, first ? { color: clear, label: 'world' } : { clear: false, label: 'world' });
-          }
-        });
-        // passes reconstruct render-space positions (from the depth as drawn: jitter included)
-        if (shifted.length || jitter) invViewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert();
-        // Reprojection for temporal passes and TAA, in world space, between the frames without their
-        // jitter: histories hold pixel centres, so a still camera maps every pixel onto itself (with the
-        // jitter in it, the history would be resampled a fraction of a pixel off every frame and blur).
-        vpDrawInv.copy(vpDraw).invert();
-        if (prevFrame === clock.frame - 1) view.reproj.multiplyMatrices(vpPrev, vpDrawInv);
-        else view.reproj.identity();
-        vpPrev.copy(vpDraw);
-        prevFrame = clock.frame;
-        view.depth = target.depthTexture;
-        view.frame = clock.frame;
-        for (const p of passes) {
-          const u = p.uniforms;
-          u.tScene!.value = target.texture;
-          u.tDepth!.value = target.depthTexture;
-          (u.uCamPos!.value as Vector3).copy(camera.position);
-          u.uNear!.value = camera.near;
-          u.uFar!.value = camera.far;
-        }
+        drawNow();
       } finally {
-        shift(false);
+        if (steered) {
+          camera.position.copy(kept.pos);
+          camera.quaternion.copy(kept.quat);
+          camera.up.copy(kept.up);
+          camera.fov = kept.fov;
+          camera.updateProjectionMatrix();
+          camera.updateMatrixWorld();
+        }
       }
     },
     instances(opts, parent = scene) {
@@ -654,6 +726,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     dispose() {
       unregister();
       unTick();
+      if (gfx.owner) removeOwned(gfx.owner, world);
       jitterWanted.clear();
       canvas.removeEventListener('webglcontextrestored', onRestored);
       shadow?.dispose();
@@ -666,7 +739,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
       if (own) gfx.free(own);
       lease?.dispose();
     },
-  } satisfies Omit<World, 'target'>) as World;
+  } satisfies Omit<World, 'target' | 'lookDist'>) as World;
 }
 
 // ---------- msaaEncode ----------

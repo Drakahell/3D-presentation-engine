@@ -10,6 +10,8 @@
 //   --browser chrome|msedge   (default msedge, falls back to chrome)
 //
 // Addresses (engine/dev/address.ts): `scene`, `scene/beat`, `scene/beat@t`, `from>to@q`.
+// A `#fallback` suffix renders the frame with handoffs off (deck.debug.handoff(false)):
+// the transition's fallback path, e.g. `knot>swarm@0.5#fallback`.
 // The deck is opened with ?debug, quality tier pinned to 0, logic paused; each
 // frame is reached with deck.debug.seek (fixed steps from a reset, deck time 0)
 // and read with deck.debug.capture in the same task.
@@ -91,8 +93,14 @@ console.log(`[capture] ${deck} ready in ${((Date.now() - t0) / 1000).toFixed(1)}
 const shoot = async (addr) => {
   const before = problems.length;
   const url = await page.evaluate(async (a) => {
-    await window.__deck.debug.seek(a);
-    return window.__deck.debug.capture();
+    const off = a.endsWith('#fallback');
+    window.__deck.debug.handoff(!off);
+    try {
+      await window.__deck.debug.seek(off ? a.slice(0, -'#fallback'.length) : a);
+      return window.__deck.debug.capture();
+    } finally {
+      window.__deck.debug.handoff(true);
+    }
   }, addr);
   return { url, errors: problems.slice(before) };
 };

@@ -395,6 +395,7 @@ TransitionDef {                     // engine/fx/transition.ts
   params?: значения по умолчанию (цвет, направление, сид…)
   create(ctx: { gfx, view, text, fx }): {
     start?(info)                    // from/to/reverse/params
+    before?({ p, q, reverse, time, dt, params, a, b, ida, idb, handoff })  // до рендера сцен (этап 16)
     render({ A, B, out, p, q, reverse, time, dt, params, a, b, ida, idb, handoff })
     end?(), restore?(), dispose?()
   }
@@ -405,6 +406,13 @@ TransitionDef {                     // engine/fx/transition.ts
   один и тот же эффект даёт разные варианты.
 - `linked` переходы передают сценам `s.exit / s.enter` — сцены участвуют в переходе (например,
   объекты разлетаются до того, как маска их закроет).
+- `before` (этап 16) вызывается каждый кадр перехода до того, как A и B отрисуются, с тем же `handoff`:
+  здесь переход ведёт камеры сцен — `world.steer({ pos, quat | look, fov, roll })` подменяет позу камеры
+  мира на одну следующую отрисовку (камера сцены после неё восстанавливается, логика сцены её не видит).
+  Прогрев `before` не вызывает. В `before` кадр сцены ещё не нарисован: `hdr` там — null, текстуры
+  провайдеров (`mask`) — прошлого кадра; `camera`, `portal`, `point` читают состояние сцены.
+- `engine/fx/timeline.ts`: `phase(p, a, b, ease?)`, `stagger(p, start, span, t, ease?)` и `timeline(spec)` —
+  именованные окна p со сглаживанием: `timeline({ fly: [0, .9, io3], open: [0, .18] })(p).fly`.
 
 ### 6.2 Хелперы для авторов переходов (как реализовано)
 - `fx.prepare(src, { mips, linear })` — копия с мипами и/или в линейном свете, кэш по слоту;
@@ -427,15 +435,45 @@ TransitionDef {                     // engine/fx/transition.ts
 | `particles` | позиции N точек | кадр рассыпается и собирается в объекты новой сцены |
 | `depth` | depth-текстура | переход с учётом глубины (туман, срез по глубине) |
 | `palette` | 3–5 цветов | переход окрашивается в цвета следующей сцены |
+| `camera` (этап 16) | мир (+ точка взгляда); значение — поза: pos, quat, fov, near, far, look | пролёт камеры, наезд в точку взгляда |
+| `instances` (этап 16) | мировые позиции N объектов (+ линейные цвета, размеры, матрица) | частицы A становятся объектами B (`morph`) |
+| `hdr` (этап 16) | линейная картинка кадра до тонмаппинга + экспозиция (+ глубина) | свечение кромки, вспышки в настоящих единицах света |
+| `portal` (этап 16) | 4 мировых угла окна (tl, tr, br, bl, лицом к зрителю) + мир | камера A влетает в окно, за которым B |
+| `mesh` (этап 16) | геометрия + матрица + мир | точки на поверхности объекта B (`morph`) |
+
+`camera` и `hdr` сцена отдаёт сама, без провайдера: `camera` — её первый мир (реестр миров по владельцу
+scoped-gfx, `engine/gfx/owned.ts`), `hdr` — `post.last()`, последний вход цепочки пост-эффекта в этом кадре
+(до тонмаппинга, с глубиной мира, если она свежая). Провайдер сцены того же вида заменяет авто-значение,
+`null` от него — «нет». `instanceHandoff(set, world, { max, color, size })` собирает `instances` из InstanceSet.
 
 Правило: переход **всегда** имеет fallback, если handoff не предоставлен или упал
-(логируем один раз, продолжаем).
+(логируем один раз, продолжаем). `deck.debug.handoff(false)` выключает все handoff — визуальные тесты
+снимают fallback адресом `a>b@q#fallback`.
 
 ### 6.4 Библиотека переходов
-Движок поставляет только `cut` и `fade` (минимум + тестовый эталон). Все художественные переходы
-живут в деке или в отдельном пакете `fx-library`, придумываются под каждую презентацию. В
-референсе были fold/wash/flaps/slam/daybreak/line/tear/portal — **их не повторяем**; берём только
+Ядро движка поставляет только `cut` и `fade` (минимум + тестовый эталон). Художественные переходы
+живут в деке или в необязательном пакете `engine/fx/library/` (этап 16; дека без импорта его не несёт).
+В референсе были fold/wash/flaps/slam/daybreak/line/tear/portal — **их не повторяем**; берём только
 приёмы (гомография, клиппинг полигонов, поля фронтов, сетки с задержкой по хешу, трейлы-послесвечения).
+
+Пакет (собственные конструкции; каждый — с handoff и без, в обе стороны, с hurry и скраббером):
+
+| id | Что происходит | handoff (иначе fallback) | обратно |
+|---|---|---|---|
+| `liquid` | B наливается чернилами: адвекция в `fx.flow` (¼ разрешения, ink + скорость, curl-шум) | point, palette | `own` |
+| `shatter` | ячейки Вороного (сгущаются у точки удара) разлетаются мимо зрителя; `mode: 'gather'` — собираются | point, palette | mirror |
+| `portal` | камера A по кривой Безье влетает в окно мира A, в окне — B (гомография по проекции углов), кромка из `hdr` B | portal, camera, hdr, point | mirror |
+| `morph` | предметы A летят на места предметов B: instances › mesh (точки по площади) › particles › сетка кадра | instances, mesh, particles | mirror |
+| `ripple` | кольцевая волна из точки открывает B, оттенок палитры | point, palette | mirror |
+| `fold` | кадр складывается гармошкой полос и уходит дверью вокруг шарнира; изнанка — цвет палитры B | palette, point | mirror |
+| `dissolve` | выгорание по fbm-полю, маска A горит последней, кромка — вспышка `hdr` A | hdr, mask, palette | mirror |
+| `pixelate` | блоки растут из точки, переворачиваются по хешу и сходятся в B, тянутся к палитре | point, palette | mirror |
+
+Все — чистые функции p, кроме `liquid`: он переигрывает симуляцию до шага `round(p·steps)` (назад и при
+смене размера — с нуля), так что скраббер и визуальные тесты детерминированы. Общие куски —
+`library/common.glsl` (`sceneLinear`: линейный свет из `hdr` или оценка из картинки, `flare`) и
+`library/util.ts`. Стенд — дека `fxlab` (9 сцен, каждый переход между подходящими соседями;
+`swarm › crystals` — эталон «частицы A становятся геометрией B»).
 
 ---
 
@@ -584,9 +622,10 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
   /core        deck.ts (часы, навигация, кадровый граф, прогрев, качество, потеря контекста, debug-API),
                scene.ts (контракт + SceneHost), beats.ts, input.ts, events.ts, loop.ts, math.ts, color.ts
   /gfx         gfx.ts (renderer, цели с парковкой, транзиентный пул, pass, copy, draw, present, compile), post.ts, lut.ts, quality.ts,
-               view.ts, world.ts (3D-мир, loadTexture), temporal.ts (§5.11), profiler.ts, glstats.ts,
+               view.ts, world.ts (3D-мир, loadTexture, steer), owned.ts (миры по владельцу), temporal.ts (§5.11), profiler.ts, glstats.ts,
                shaders/ (copy, present, post/*)
-  /fx          transition.ts, host.ts, handoff.ts, fx.ts, geom.ts, builtin.ts (cut, fade), shaders/
+  /fx          transition.ts, host.ts, handoff.ts, fx.ts, geom.ts, timeline.ts, builtin.ts (cut, fade), shaders/,
+               library/ (необязательный пакет переходов, §6.4)
   /text        fonts, layout, atlas, sdf, block, fx, text, shaders/
   /world       instances.ts (InstanceSet), grid.ts, lod.ts, generators.ts + generate.ts + generate.worker.ts,
                rig.ts, tracks.ts (§5.9); lights.ts, materials.ts, shadows.ts, shaders/pbr.* (§5.10);

@@ -4,6 +4,7 @@ import type { Gfx, RenderTarget } from '../gfx/gfx';
 import type { Post, PostSystem } from '../gfx/post';
 import type { View } from '../gfx/view';
 import { createFx, type Fx } from '../fx/fx';
+import { worldsOf } from '../gfx/owned';
 import { checkHandoff, type HandoffInfo, type HandoffKind, type HandoffProvider, type Handoffs, type HandoffValues } from '../fx/handoff';
 import type { TransitionRef } from '../fx/transition';
 import type { Text, TextSystem } from '../text/text';
@@ -217,9 +218,19 @@ export class SceneHost {
   handoff<K extends HandoffKind>(kind: K, info: HandoffInfo): HandoffValues[K] | null {
     const provider = this.inst?.handoff;
     const fn = provider?.[kind] as ((s: SceneState, i: HandoffInfo) => Handoffs[K] | null | undefined) | undefined;
-    if (!fn || this.failed || this.parked || this.handoffWarned.has(kind)) return null;
+    if (!this.inst || this.failed || this.parked || this.handoffWarned.has(kind)) return null;
+    // Given without a provider: the camera of the scene's first world, the linear image of its post chain.
+    // A provider for the kind (even one returning null) replaces this.
+    const auto = (): Handoffs[K] | null => {
+      if (kind === 'camera') {
+        const w = worldsOf(this)[0];
+        return w ? ({ world: w } as Handoffs[K]) : null;
+      }
+      if (kind === 'hdr') return this.post.last() as Handoffs[K] | null;
+      return null;
+    };
     try {
-      const v = fn.call(provider, this.state, info);
+      const v = fn ? fn.call(provider, this.state, info) : auto();
       return v ? checkHandoff(kind, v) : null;
     } catch (err) {
       this.handoffWarned.add(kind);

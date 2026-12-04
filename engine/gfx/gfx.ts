@@ -198,6 +198,8 @@ export interface Gfx {
   present(src: RenderTarget, opts: { time: number; black: number }): void;
   /** Same gfx whose new targets belong to `owner` (for parking). */
   scoped(owner: object): Gfx;
+  /** The owner a scoped gfx was made for (a scene host, a transition), null for the deck's own. */
+  readonly owner: object | null;
   /** Shrink (true) or restore (false) every resizable target of `owner`. */
   park(owner: object, parked: boolean): void;
   /** Live render targets and an estimate of their GPU memory (dev HUD). */
@@ -559,6 +561,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
   const api: Gfx = {
     renderer,
     gl,
+    owner: null,
     profiler,
     glstats,
     temporal,
@@ -692,6 +695,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     },
     scoped(owner) {
       const s = Object.create(api) as Gfx;
+      Object.defineProperty(s, 'owner', { value: owner });
       s.target = (o) => makeTarget(o, owner);
       s.pass = (f, u, o) => pass(f, u, o, s);
       return s;
