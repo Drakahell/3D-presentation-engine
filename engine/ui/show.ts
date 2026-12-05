@@ -15,7 +15,7 @@ export interface ShowHost {
   title: string;
   thumbs: Thumbs | null;
   info(): DeckInfo;
-  status(): Pick<ShowState, 'black' | 'sound' | 'muted' | 'reduced' | 'autoLeft' | 'fallback'>;
+  status(): Pick<ShowState, 'black' | 'sound' | 'muted' | 'reduced' | 'autoLeft' | 'fallback' | 'ready'>;
   advance(): void;
   back(): void;
   jump(index: number, beat: number): void;

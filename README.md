@@ -553,7 +553,9 @@ by itself after either window reloads; a window opened by hand with `?presenter`
 browser). The link is a BroadcastChannel plus direct postMessage from same-origin windows (`engine/ui/link.ts`).
 A presenter window follows one show only — the window that opened it, else the first it finds — and warns
 when another show window of the deck is open (a forgotten tab); its commands reach only that show, and
-none are taken while the show is still loading.
+none are taken while the show is still loading (the show's state says when it takes navigation, `ready`,
+and the presenter sends none before that, so a press made during loading cannot wait in the show's message
+queue and land right after it starts; the presenter shows "show loading" meanwhile).
 
 - **Second monitor:** open the deck, press P, then F in the show. With the presenter window on the same
   monitor, F sends the show full screen to another monitor (Window Management API in Chrome / Edge; the

@@ -185,16 +185,31 @@ try {
 
   await step('show reloaded mid-talk: presenter presses while it loads are ignored, then it reconnects', async () => {
     const before = await info();
+    // the presenter's data-show: 'ready' once it may send navigation to the show it follows
+    await pop.evaluate(() => {
+      window.__left = false;
+      const pr = document.querySelector('.pr');
+      new MutationObserver(() => pr.dataset.show !== 'ready' && (window.__left = true)).observe(pr, { attributes: true, attributeFilter: ['data-show'] });
+    });
     const reload = page.reload();
     // press away while the show loads (it reconnects to the presenter before warm-up).
-    // Short click timeouts: a click that waits for its button could otherwise land after
-    // the show started (a slow warm-up) and count as a real press.
-    for (let k = 0; k < 40; k++) {
-      await pop.click('.pr .nav button:last-child', { timeout: 150 }).catch(() => {});
-      await pop.click('.pr .strip button:nth-child(2)', { timeout: 150 }).catch(() => {});
+    // Check and press in one task of the presenter: a press is made only while the
+    // presenter has not heard that the reloaded show takes navigation, so none of them
+    // may move it, however its startup and the messages interleave.
+    let pressed = 0;
+    for (let k = 0; k < 300; k++) {
+      const s = await pop.evaluate(() => {
+        const pr = document.querySelector('.pr');
+        if (pr.dataset.show === 'ready') return window.__left ? 'ready' : 'old show';
+        pr.querySelector('.nav button:last-child').click();
+        pr.querySelector('.strip button:nth-child(2)').click();
+        return 'pressed';
+      });
+      if (s === 'ready') break;
+      if (s === 'pressed') pressed++;
       await pop.waitForTimeout(100);
-      if (await page.evaluate(() => !!window.__deck).catch(() => false)) break;
     }
+    expect(pressed > 0, 'the presenter never noticed the show reloading: no presses made while it loaded');
     await reload;
     expect((await waitForDeck(page)) === 'ok', 'the show did not start again');
     const i = await info();

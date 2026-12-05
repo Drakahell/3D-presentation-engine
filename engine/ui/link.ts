@@ -39,6 +39,13 @@ export interface ShowState {
   reduced: boolean;
   /** The show runs the still-image fallback (WebGL context lost). */
   fallback: boolean;
+  /**
+   * The show takes navigation (advance, back, jump, auto, black): false while it loads
+   * or recovers a lost context. Presenters send those commands only once they have
+   * seen it true: a press sent earlier could wait in the show's message queue while
+   * startup holds its main thread and be handled right after the show starts.
+   */
+  ready: boolean;
   talk: TalkClock;
   /** Thumbnails the show has. */
   thumbs: number;

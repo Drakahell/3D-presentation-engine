@@ -1124,7 +1124,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           const h = hosts[p.index]!;
           return { ...i, index: p.index, id: h.def.id, title: h.def.title ?? h.def.id, beat: p.beat, beats: h.state.n, notes: h.def.notes?.[p.beat] ?? '', transitioning: false };
         },
-        status: () => ({ black: blackTarget === 1, sound: audio.enabled, muted: audio.isMuted(), reduced, autoLeft: autoLeft(), fallback: stills !== null }),
+        status: () => ({ black: blackTarget === 1, sound: audio.enabled, muted: audio.isMuted(), reduced, autoLeft: autoLeft(), fallback: stills !== null, ready: stills !== null || running() }),
         // Presenter commands may arrive while the deck still loads (a show reloaded mid-talk):
         // nothing moves until it runs; with still images standing in, they move instead.
         advance: () => (stills ? stills.advance() : running() && advance()),
@@ -1136,7 +1136,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
       },
       uiOpts,
     );
-    for (const type of ['move', 'black', 'audio', 'transition:end', 'motion', 'fallback'] as const) events.on(type, () => ui!.changed());
+    for (const type of ['move', 'black', 'audio', 'transition:end', 'motion', 'fallback', 'context'] as const) events.on(type, () => ui!.changed());
     events.on('auto', (on) => {
       ui!.changed();
       ui!.toast(on ? 'Auto mode on' : 'Auto mode off');
@@ -1264,6 +1264,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
     stopLoop = startLoop(frame);
   }
   started = true;
+  ui?.changed(); // presenters: the show takes navigation now
   if (!lost) startFrames();
   else if (restorePending) void recover();
   // else: still lost; onRestored() recovers and starts the frames.

@@ -224,8 +224,11 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     }
   });
   link.addPeer(window.opener as Window | null);
+  // Navigation waits until the show says it takes it (see ShowState.ready); the talk timer and sound do not.
   const cmd = (c: Command) => {
-    if (show && connected()) link.send({ t: 'cmd', cmd: c }, show);
+    if (!show || !connected()) return;
+    if (c.do !== 'timer' && c.do !== 'mute' && !st?.ready) return;
+    link.send({ t: 'cmd', cmd: c }, show);
   };
   // To every show, naming the one followed (a reloaded show has a new id and is found again this way).
   const ping = () =>
@@ -264,6 +267,7 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     wait.hidden = on;
     conn.hidden = on;
     notes.style.fontSize = `${size}px`;
+    root.dataset.show = on && st?.ready ? 'ready' : 'loading'; // navigation is sent only when 'ready'
     if (!st) return;
     const s = st;
     const scene = scenes[s.index];
@@ -279,6 +283,7 @@ export function mountPresenter({ scenes, title }: PresenterOptions): () => void 
     if (s.sound && s.muted) flag('muted');
     if (s.reduced) flag('reduced motion');
     if (s.fallback) flag('still images (WebGL lost)', 'warn');
+    else if (!s.ready) flag('show loading', 'warn');
     if (shows() > 1) flag(`${shows()} show windows open — following ${showIsOpener ? 'the one that opened this window' : 'the first one found'}`, 'warn');
     if (s.transitioning) flag('transition');
     fill(flags, JSON.stringify(want), () => {
