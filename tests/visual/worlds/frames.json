@@ -1,0 +1,29 @@
+{
+  "size": [640, 360],
+  "tolerance": 0.03,
+  "maxDiff": 0.002,
+  "frames": [
+    "sky/1",
+    "sky/3",
+    "wobble/2",
+    "transit/2@3",
+    "census/3",
+    "zone/3",
+    "telescope/1",
+    "telescope/3",
+    "spectrum/2",
+    "trappist/2",
+    "surface/2",
+    "home/1",
+    "home/3",
+    "sky>wobble@0.5",
+    "wobble>transit@0.5",
+    "transit>census@0.5",
+    "census>zone@0.4",
+    "zone>telescope@0.62",
+    "telescope>spectrum@0.5",
+    "spectrum>trappist@0.5",
+    "trappist>surface@0.65",
+    "surface>home@0.5"
+  ]
+}

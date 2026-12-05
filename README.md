@@ -61,6 +61,18 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
   `stage.ts` (2D shader scenes in stage coordinates), `ui.ts` (headers, body text, facts, per-beat timeline).
   Textures: `decks/stardust/assets` (sources and licences in `CREDITS.md`).
   `npm run dev -- stardust`, `npm run build -- stardust --stills`, tests with `stardust` as the deck name.
+- `worlds` — «Другие миры», the second talk (Russian, ~15 min): how we find planets around other stars and look
+  for a second Earth. 10 scenes, 30 beats with speaker notes; fully procedural (no textures), the engine's
+  embedded fonts. Sky with ringed planet hosts → 51 Pegasi wobbling, its spectral lines shifting → a transit
+  drawing its own light curve → a census of 6 000 orbits by class → the habitable zone of the Sun and of a red
+  dwarf → James Webb in 3D (18 gold segments, five-layer sunshield, PBR and shadows) → the K2-18 b
+  transmission spectrum through a lit atmosphere ring → the seven TRAPPIST-1 planets to scale → standing on
+  TRAPPIST-1e (Gerstner ocean on pbr hooks, basalt terrain, cascaded shadows, volumetric haze, neighbours in
+  the sky) → the pale blue dot (the Earth shrinking to a sub-pixel point in a sunbeam). Library transitions
+  (`dolly-zoom`, `orbit`, `morph`, `ripple`, `prism`, `occlusion`, `fly-through`, `disintegrate`) given sounds
+  by the deck, and its own `segments` (`decks/worlds/transitions`: the frame breaks into gold hexagons that
+  lock into the Webb mirror; the camera dives through its centre). Score: G minor, slow 3/4 at ≈ 65.9 bpm,
+  5 layers; beds for space, the telescope and the sea. Script and honesty notes: `decks/worlds/SCRIPT.md`.
 
 ## Layout
 
