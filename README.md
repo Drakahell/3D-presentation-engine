@@ -157,6 +157,13 @@ create({ text }) {
 - Fonts: roles `display`, `text`, `mono` by default; a deck adds faces and roles with
   `createDeck({ fonts: { faces: [{ family, src }], roles: { serif: { family: 'Georgia, serif' } } } })`.
   Import font files with `?url` so builds inline them.
+- Embedded fonts (`engine/text/faces`, SIL OFL, licences beside the files): Inter (upright + italic), Manrope,
+  Unbounded, JetBrains Mono — variable, any weight, subset to Latin, Greek and Cyrillic (~640 KB for all five
+  in the .html, only in decks that import them). `createDeck({ fonts: embeddedFonts() })` sets the roles
+  `display` (Manrope 600), `title` (Unbounded 500), `text` (Inter 400), `strong` (Inter 600), `mono`
+  (JetBrains Mono); `embeddedFonts({ display: { family: FAMILY.unbounded, weight: 500 } })` overrides one.
+  `INTER`, `MANROPE`, `UNBOUNDED`, `JETBRAINS_MONO` are the face lists for a deck that wants only some.
+  Re-subset (other characters, a newer version): `python tools/subset-fonts.py <folder with the sources>`.
 - Glyphs are distance fields (crisp at any scale, `blur`/`dilate`/`outline`/`glow`); screen text below
   18 px per em switches to coverage glyphs rasterised at the exact pixel size (`render: 'auto'`);
   those ignore `blur`/`dilate`/`outline`/`glow`, so `blurIn` on them is a plain fade. From 96 px per em
