@@ -18,28 +18,43 @@ uniform float uShow;
 
 const float PI = 3.14159265;
 
-// area of overlap of two circles (radii 1 and k, centres d apart), in units of PI (star area = 1)
-float overlap(float d, float k) {
-  if (d >= 1. + k) return 0.;
-  if (d <= 1. - k) return k * k;
-  float a = acos(clamp((d * d + 1. - k * k) / (2. * d), -1., 1.));
-  float b = acos(clamp((d * d + k * k - 1.) / (2. * d * k), -1., 1.));
-  float s = .5 * sqrt(max(0., (-d + 1. + k) * (d + 1. - k) * (d - 1. + k) * (d + 1. + k)));
-  return (a + k * k * b - s) / PI;
-}
-
 float limb(float r) {
   float mu = sqrt(max(0., 1. - r * r));
   return 1. - .5 * (1. - mu) - .15 * (1. - mu) * (1. - mu);
 }
+// the star's total light with this limb darkening, in units of PI (1 - u1/3 - u2/6)
+const float NORM = 1. - .5 / 3. - .15 / 6.;
+
+// light blocked by the planet (centre d from the star's, radius uK), in units of PI.
+// The planet's disc is cut into horizontal strips; on each, the part inside the
+// star is integrated with midpoint samples whose ends move continuously with d,
+// so the curve is smooth through every contact (no jumps, no steps).
+float blocked(float d) {
+  if (d >= 1. + uK) return 0.;
+  const int NS = 18;
+  const int NX = 8;
+  float sum = 0.;
+  float h = 2. * uK / float(NS);
+  for (int i = 0; i < NS; i++) {
+    float y = -uK + (float(i) + .5) * h;
+    float w = sqrt(max(0., uK * uK - y * y));       // planet half-chord
+    float sw = sqrt(max(0., 1. - y * y));           // star half-chord
+    float x0 = max(d - w, -sw);
+    float x1 = min(d + w, sw);
+    if (x1 <= x0) continue;
+    float dx = (x1 - x0) / float(NX);
+    for (int j = 0; j < NX; j++) {
+      float x = x0 + (float(j) + .5) * dx;
+      sum += limb(sqrt(min(1., x * x + y * y))) * dx;
+    }
+  }
+  return sum * h / PI;
+}
 
 float flux(float phi) {
-  float x = uR * sin(phi);
-  float d = sqrt(x * x + uB * uB);
   if (cos(phi) < 0.) return 1.;
-  // the blocked light: area times the local surface brightness (normalised to the mean)
-  // brightness under the planet's covered part (its centre is off the limb during ingress)
-  return 1. - overlap(d, uK) * limb(clamp(d - uK * .5 * smoothstep(1. - uK, 1. + uK, d), 0., 1.)) / .8;
+  float x = uR * sin(phi);
+  return 1. - blocked(sqrt(x * x + uB * uB)) / NORM;
 }
 
 void main() {
@@ -48,7 +63,7 @@ void main() {
   if (uShow <= 0. || pp.x < -.03 || pp.x > 1.03 || pp.y < -.25 || pp.y > 1.25) discard;
   float phi = mix(uPhiA, uPhiB, pp.x);
   float f = flux(phi);
-  float dip0 = 1. - uK * uK * limb(uB) / .8;    // deepest point (for scaling)
+  float dip0 = 1. - blocked(uB) / NORM;    // deepest point (for scaling)
   float y = (1. - f) / max(1e-4, 1. - dip0) * uDepth;   // 0 at the top line, uDepth at the bottom of the dip
   float yv = .12 + y * .8;
   // slope-aware distance

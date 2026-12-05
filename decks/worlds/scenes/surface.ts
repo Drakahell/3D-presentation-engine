@@ -9,7 +9,7 @@ import { BackSide, Color, GLSL3, Mesh, RawShaderMaterial, SphereGeometry, Vector
 import { planetBody } from '../lib/bodies';
 import { blackbody, sky } from '../lib/sky';
 import { seaGrid, terrain, type Mass } from '../lib/terrain';
-import { DIM, GOLD, INK, type, X0 } from '../lib/ui';
+import { DIM, INK, type, X0 } from '../lib/ui';
 import domeFrag from './dome.frag.glsl';
 import domeVert from './dome.vert.glsl';
 import oceanSurface from './ocean-surface.glsl';
@@ -136,7 +136,16 @@ export const surface: SceneDef = {
     ty.at(0, b0, { at: 1.4, until: 1 });
     const b1 = ty.body('Планета всегда повёрнута к звезде одной стороной. У границы дня и ночи звезда навсегда стоит над горизонтом.', X0, 330, { width: 520, color: INK });
     ty.at(1, b1, { at: 0.4, until: 2 });
-    const sunLabel = ty.label('TRAPPIST-1  ·  ВЧЕТВЕРО БОЛЬШЕ СОЛНЦА НА НАШЕМ НЕБЕ', 0, 0, { size: 12, color: GOLD, anchor: [0.5, 1] });
+    // over the bright haze round the star: light ink on a dark halo, on the darker sea below and left of the star
+    const sunLabel = text.block('TRAPPIST-1  ·  ВЧЕТВЕРО БОЛЬШЕ СОЛНЦА НА НАШЕМ НЕБЕ', {
+      font: 'mono',
+      size: 15,
+      tracking: 0.16,
+      anchor: [1, 0.5],
+      color: '#fff4e4',
+      glow: { radius: 0.2, color: '#2a0f06', strength: 0.9 },
+    });
+    ty.all.push(sunLabel);
     ty.at(1, sunLabel, { at: 1.6, by: 'block', fx: text.fx.fade(), until: 2 });
     const b2 = ty.body('Над морем — соседние миры. Иногда они крупнее, чем Луна на нашем небе.', X0, 330, { width: 500, color: INK });
     ty.at(2, b2, { at: 1.2 });
@@ -169,8 +178,8 @@ export const surface: SceneDef = {
 
         // labels
         world.project(v.copy(SUN_DIR).multiplyScalar(SKY_R * 0.9).add(cam), v);
-        sunLabel.x = v.x;
-        sunLabel.y = v.y - 70;
+        sunLabel.x = v.x - 90;
+        sunLabel.y = v.y + 125;
         neighbours.forEach((n, i) => {
           world.project(v.copy(n.b.mesh.position), v);
           const rpx = (n.r / n.dist / Math.tan((world.camera.fov * Math.PI) / 360)) * 540;
