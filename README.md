@@ -488,6 +488,10 @@ render(out) { world.draw(); gfx.copy(world.target, chain.input); vol.render(chai
 
 ## Post and quality
 
+Target hardware: a discrete GPU of the RTX 5060 class, at full quality and with headroom in the frame budget.
+Integrated graphics is not a target (measured ~42× slower, ENGINE_ROADMAP §2.3): the main presentation is not
+cut down for it; a weak-device variant, if ever needed, is a separate profile that leaves strong GPUs unchanged.
+
 ```ts
 create({ gfx, post }) {
   const chain = post.chain('night', { bloom: { strength: 0.4 } });  // deck preset + overrides
@@ -762,7 +766,8 @@ back to back by `debug.measure()` with the live loop silent: at a 60 Hz cap a li
 and its time inflate several-fold, and a heavy frame drawn by the live loop between batches doubled times at
 random. The best round is kept (other GPU users only add time); rows whose rounds differ by more than 10 % are
 marked UNSTABLE. A `--check` right after `--save` (RTX 5060): GPU-bound rows within ±2 %, CPU-bound rows
-within 0.1 ms. `--save` writes `tests/perf/<deck>/<machine>@<WxH>.json`, `--check` compares against it
+within 0.1 ms. `--save` writes `tests/perf/<deck>/<machine>@<WxH>.json` (stored: RTX 5060 for stardust and bench, Intel UHD
+for stardust, sandbox and bench), `--check` compares against it
 (slower = GPU median +10 % and +0.3 ms, or CPU median +10 % and 3 ticks of the browser clock), measures the
 slower rows again in a fresh page, keeps the better result and exits 1 if they are still slower;
 `--sections` prints the section tree, `--json file`, `--size`, `--tier`, `--seconds`, `--rounds`; unknown
