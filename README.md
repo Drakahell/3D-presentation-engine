@@ -677,6 +677,33 @@ pin a tier, copy the address for `npm run capture`. After a click the HUD gives 
 The memory line adds what the deck really asked WebGL for (textures, renderbuffers, buffers). **profile** shows
 GPU ms per section (self and with children) and draw calls, over 1 s windows.
 
+**Inspector** (dev server; **I** toggles it, `?inspect` or `?inspect=scene|camera|targets|perf` opens it at start),
+for the worlds of the scenes on screen (both during a transition; pick one at the top):
+
+- **scene** — objects, meshes, triangles, lights, origin; every instance set with its count, visible / total
+  chunks, instances per LOD level and the ones the vertex shader decides, and live `detail`, visibility and
+  shadow switches; the object tree (layers included) with visibility boxes. Select an object to see its
+  transform and copy it as a `track()` key.
+- **camera** — the camera's pose as `world.shots` thinks of it (`pos`, `look`, `fov`, `roll`; the look target
+  is `world.lookDist` ahead). **copy shot** / **copy rig key** / **copy base pose** give code such as
+  `{ beat: 2, pos: [12.5, 3, -40], look: [0, 0, 0], fov: 35 }` (beat, from, to from the fields; the beat follows
+  the deck until you edit it). **fly** (or **C** while the inspector is open) draws the world from a free
+  camera: WASD, Q/E down/up, Z/X roll, drag to look, wheel = speed, Shift ×4; copies then take the free camera.
+  The scene's own camera is untouched (`devSteer` in engine/gfx/world.ts), so scene logic and `project` go on
+  as before; keys and drags on the canvas do not reach the deck while flying.
+- **targets** — every render target: label and owner (`frame A`, `world · scene optics`, `post bloom 3 ·
+  transition warp`...), size and scale, format (`half×4 +zt`: 4× MSAA with a depth texture, `+zc`: a compare
+  sampler), memory, `leased` / `idle` for the shared pool. Click a row to see the target live in a box over the
+  frame: `rgb` as it is, `linear` HDR made viewable (exposure, x/(1+x), sRGB), `alpha`, or `depth`
+  (1 − d^k); NaN and infinite texels show magenta. The box is drawn into the canvas, so captures show it too.
+  Give your own targets a name with `gfx.target({ label })` / `gfx.transient({ label })`.
+- **perf** — the last two minutes: CPU and GPU frame time (median and p95 per second), GPU time per section
+  stacked by self time (the heaviest seven and the rest), GPU memory (all GL, textures, the target estimate)
+  against the memory budget.
+
+The HUD's profile and the perf graphs share one profiler (engine/dev/feed.ts): it runs while either is open.
+The last copied snippet stays in the panel (and in the console) when the clipboard is unavailable.
+
 **Profiler** (`deck.debug.profile(true | false)`, any build with `?debug`): the frame is cut into consecutive
 timer-query segments, one per labelled section — `scene:<id>`, `transition:<id>`, and inside them `world`,
 `post` (`bloom.down`, `bloom.up`, `composite`), `text`, `fx.prepare`, `fx.blur`, `copy`, `present`, and any

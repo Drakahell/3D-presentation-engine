@@ -215,8 +215,8 @@ export function createHistory(gfx: Gfx, owner: Gfx, label: string): History {
   return {
     resolve(inp) {
       if (!a || !b) {
-        a = owner.target({ type: 'half' });
-        b = owner.target({ type: 'half' });
+        a = owner.target({ type: 'half', label: `${label} history` });
+        b = owner.target({ type: 'half', label: `${label} history` });
       }
       const w = a.width;
       const h = a.height;

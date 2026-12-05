@@ -170,7 +170,7 @@ export class TransitionRegistry {
     const params = { ...def.params, ...(typeof ref === 'object' && def.id === ref.use ? ref.params : undefined) };
     let inst = this.insts.get(def.id);
     if (!inst) {
-      const gfx = this.ctx.gfx.scoped(def);
+      const gfx = this.ctx.gfx.scoped(def, `transition ${def.id}`);
       const fx = this.ctx.fx(def);
       this.fxs.push(fx);
       inst = def.create({ gfx, view: this.ctx.view, text: this.ctx.text, fx });

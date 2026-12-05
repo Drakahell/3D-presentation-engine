@@ -63,7 +63,7 @@ export function createFx(gfx: Gfx, view: View): Fx {
   const slot = (key: string, o: TargetOptions): RenderTarget => {
     let t = slots.get(key);
     if (!t) {
-      t = gfx.target(o);
+      t = gfx.target({ label: `fx ${key}`, ...o });
       slots.set(key, t);
     }
     return t;
@@ -100,8 +100,8 @@ export function createFx(gfx: Gfx, view: View): Fx {
     },
 
     flow(o = {}) {
-      let r = gfx.target({ type: 'half', ...o });
-      let w = gfx.target({ type: 'half', ...o });
+      let r = gfx.target({ type: 'half', label: 'fx flow', ...o });
+      let w = gfx.target({ type: 'half', label: 'fx flow', ...o });
       const f: Flow = {
         get read() {
           return r;

@@ -72,7 +72,7 @@
 │ audio     AudioEngine · SynthWorker · DSP · Beds · Cue-маршрутизация        │
 │ ui        Presenter (заметки, таймер, обзор, справка) · второе окно ·      │
 │           миниатюры · stills-fallback                                       │
-│ dev       адреса кадров · DevHUD со скраббером · ShaderHotReload            │
+│ dev       адреса кадров · DevHUD со скраббером · Inspector · HotReload      │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 Захват и тесты — в `tools/` (Node + playwright-core), не в движке.
@@ -634,6 +634,13 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
    кнопка **profile** — GPU ms по секциям (своё / с детьми) и draw calls окнами по 1 с. ✅
 2. **Scrubber** (в HUD): таймлайн битов текущей сцены, выбор пары и слайдер `q` перехода, пауза, +1 кадр,
    handoff вкл/выкл, закрепление ступени, копирование адреса кадра. ✅
+2a. **Инспектор** (`I`, `?inspect=<tab>`, этап 18, `engine/dev/inspector.ts`): миры сцен на экране — дерево
+   объектов, инстанс-наборы (чанки, уровни LOD, `detail`), копирование объекта как ключа `track()`; поза камеры
+   в терминах `world.shots` (look = pos + вперёд·`lookDist`, roll из оси камеры) и копирование как `Shot` /
+   ключа rig / базовой позы; свободная камера (`devSteer`: мир рисуется с её позы, камера сцены не трогается);
+   все цели рендера (`gfx.targetList()`: метка, владелец, формат, память, пул) и живое превью любой поверх кадра
+   (`gfx.peek()`: rgb, linear HDR, alpha, depth, NaN — пурпурным); графики CPU/GPU кадра, GPU по секциям и
+   памяти против бюджета. HUD и графики делят один профайлер (`engine/dev/feed.ts`). ✅
 3. **Hot reload** GLSL без перезагрузки показа (реестр материалов через `onBeforeCompile`). ✅ Модули сцен (TS) —
    обычная перезагрузка Vite.
 4. **Захват:** `npm run capture` — PNG по адресу кадра, `--gpu` для реального GPU. ✅ Стоп-кадры для fallback
@@ -675,7 +682,7 @@ Dev: GLSL-модули самопринимающие (hot reload без пер�
   /shaderlib   *.glsl (§8)
   /audio       engine.ts, worker.ts, synth.ts, dsp.ts
   /ui          show (обзор, справка, уведомления), presenter + link, loader, thumbs, stills, screens, fallback
-  /dev         address.ts, hud.ts, hot.ts (только dev-сборка, кроме адресов)
+  /dev         address.ts, hud.ts, inspector.ts, feed.ts, hot.ts (только dev-сборка, кроме адресов)
   /types       glsl.d.ts
   index.ts     публичный API (`@engine`)
 /decks/<name>  index.html, main.ts (манифест: сцены, переходы, шрифты, пресеты поста, звук),

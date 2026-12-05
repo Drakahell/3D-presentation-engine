@@ -321,7 +321,7 @@ export function createShadows(gfx: Gfx, uniforms: Record<string, IUniform>, skip
   const n = mode === 'csm' ? Math.max(2, Math.min(3, Math.floor(o.cascades ?? 3))) : 1;
   const max = gfx.renderer.capabilities.maxTextureSize;
   if (size * n > max) throw new Error(`world.shadows: ${n} x ${size} texels exceed the ${max} texture limit`);
-  const target: RenderTarget = gfx.target({ width: size * n, height: size, depthTexture: true });
+  const target: RenderTarget = gfx.target({ width: size * n, height: size, depthTexture: true, label: 'shadow map' });
   target.texture.format = RedFormat; // colour is never written: one byte per texel
   const map = target.depthTexture!;
   map.compareFunction = LessEqualCompare;

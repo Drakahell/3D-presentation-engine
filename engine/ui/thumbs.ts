@@ -31,7 +31,7 @@ export class Thumbs {
     private readonly gfx: Gfx,
     private readonly view: View,
   ) {
-    this.target = gfx.target({ width: THUMB_W, height: THUMB_H });
+    this.target = gfx.target({ width: THUMB_W, height: THUMB_H, label: 'thumbnail' });
     this.pass = gfx.pass(thumbFrag, { tSrc: null, uRect: [0, 0, 1, 1], uTap: [0, 0] });
     this.canvas.width = THUMB_W;
     this.canvas.height = THUMB_H;

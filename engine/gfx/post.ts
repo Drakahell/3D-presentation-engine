@@ -316,16 +316,16 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
     const caps = () => owner.profile.post;
     const unlink = wv.link(() => p.taa.on && caps().taa);
     let history: History | null = null;
-    const work = [owner.transient({ type: 'half' }), owner.transient({ type: 'half' })];
-    const half = (): Transient => owner.transient({ type: 'half', scale: 0.5 });
-    const aoRaw = half();
-    const aoBlur = half();
+    const work = [owner.transient({ type: 'half', label: 'post work' }), owner.transient({ type: 'half', label: 'post work' })];
+    const half = (label: string): Transient => owner.transient({ type: 'half', scale: 0.5, label });
+    const aoRaw = half('post ao');
+    const aoBlur = half('post ao blur');
     // AO at level 1: quarter resolution
-    const quarter = (): Transient => owner.transient({ type: 'half', scale: 0.25 });
-    const aoRawQ = quarter();
-    const aoBlurQ = quarter();
-    const coc = owner.transient({ type: 'half', scale: 0.5, mips: true }); // the gather reads coarser levels
-    const blur = half();
+    const quarter = (label: string): Transient => owner.transient({ type: 'half', scale: 0.25, label });
+    const aoRawQ = quarter('post ao');
+    const aoBlurQ = quarter('post ao blur');
+    const coc = owner.transient({ type: 'half', scale: 0.5, mips: true, label: 'post dof coc' }); // the gather reads coarser levels
+    const blur = half('post blur');
     /** A work target other than `busy`. */
     const next = (busy: RenderTarget) => (work[0]!.target === busy ? work[1]! : work[0]!).target;
     return {
@@ -437,11 +437,11 @@ export function createPost(gfx: Gfx, opts: PostOptions = {}): PostSystem {
           const params = defaultPostParams();
           if (base !== undefined) merge(params, typeof base === 'string' ? preset(base) : base);
           if (overrides) merge(params, overrides);
-          const inputOpts: TargetOptions = { type: 'half' };
+          const inputOpts: TargetOptions = { type: 'half', label: 'post input' };
           const own = options.persistent ? owner.target(inputOpts) : null;
           const lease = own ? null : owner.transient(inputOpts);
           // The pyramid is rebuilt from the input every frame: always transient.
-          const levels = Array.from({ length: LEVELS }, (_, i) => owner.transient({ type: 'half', scale: 0.5 ** (i + 1) }));
+          const levels = Array.from({ length: LEVELS }, (_, i) => owner.transient({ type: 'half', scale: 0.5 ** (i + 1), label: `post bloom ${i + 1}` }));
           const pyramid: RenderTarget[] = [];
           const stages = options.world ? worldStages(owner, options.world, params) : null;
           const chain: PostChain = {

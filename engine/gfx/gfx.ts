@@ -104,6 +104,8 @@ export interface TargetOptions {
   samples?: number;
   filter?: 'linear' | 'nearest';
   mips?: boolean;
+  /** Name in the dev inspector (engine/dev/inspector.ts); the owner's name is shown next to it. */
+  label?: string;
 }
 
 /**
@@ -197,8 +199,8 @@ export interface Gfx {
   clear(target: RenderTarget | null, color?: Rgba): void;
   /** Final output to the canvas (edge-directed upscale from the render size when scaled down). */
   present(src: RenderTarget, opts: { time: number; black: number }): void;
-  /** Same gfx whose new targets belong to `owner` (for parking). */
-  scoped(owner: object): Gfx;
+  /** Same gfx whose new targets belong to `owner` (for parking); `name` labels them in the dev inspector. */
+  scoped(owner: object, name?: string): Gfx;
   /** The owner a scoped gfx was made for (a scene host, a transition), null for the deck's own. */
   readonly owner: object | null;
   /** Quality profile in use (engine/gfx/quality.ts): set by the deck, read by the engine's parts and scenes. */
@@ -215,7 +217,55 @@ export interface Gfx {
   park(owner: object, parked: boolean): void;
   /** Live render targets and an estimate of their GPU memory (dev HUD). */
   stats(): GfxStats;
+  /** Every live render target, one entry each (dev inspector). */
+  targetList(): TargetInfo[];
+  /**
+   * Dev inspector: draw a target over the presented frame (null stops). It is
+   * part of the canvas, so captures show it too while it is on.
+   */
+  peek(p: PeekOptions | null): void;
   dispose(): void;
+}
+
+export interface TargetInfo {
+  /** Stable for the target's life. */
+  id: number;
+  /** TargetOptions.label of the target, or of the lease holding a pooled one ('' when none was given). */
+  label: string;
+  /** 'deck', 'scene <id>', 'transition <id>'...; a pooled target: its current (or last) lease's owner. */
+  owner: string;
+  width: number;
+  height: number;
+  type: NonNullable<TargetOptions['type']>;
+  samples: number;
+  depth: boolean;
+  /** Depth kept in a texture (peek mode 'depth' shows it, unless it is a compare sampler: `compare`). */
+  depthTexture: boolean;
+  /** The depth texture is sampled with comparison (shadow maps): peek cannot read its values. */
+  compare: boolean;
+  mips: boolean;
+  /** Size relative to the render size; null for a fixed-size target. */
+  scale: number | null;
+  parked: boolean;
+  /** 'own': the owner's (persistent); 'leased': pooled, leased in the frame now or the one last presented; 'idle': pooled, unused since. */
+  kind: 'own' | 'leased' | 'idle';
+  /** Estimated GPU bytes (colour, MSAA, depth, mips), as GfxStats.bytes counts them. */
+  bytes: number;
+}
+
+export interface PeekOptions {
+  /** TargetInfo.id */
+  id: number;
+  /**
+   * 'rgb': the values as they are (display-referred targets); 'linear': linear
+   * HDR made viewable (exposure, x/(1+x), sRGB encoding); 'alpha'; 'depth':
+   * the depth texture, 1 - d^exposure (raise it to spread far depths).
+   * NaN and infinite texels show magenta in every mode.
+   */
+  mode: 'rgb' | 'linear' | 'alpha' | 'depth';
+  exposure: number;
+  /** Box on the canvas, fractions of its size from the top left: x, y, width, height. */
+  rect: readonly [number, number, number, number];
 }
 
 export interface GfxStats {
@@ -242,6 +292,10 @@ const BLEND: Record<NonNullable<PassOptions['blend']>, Blending> = {
 };
 
 interface TargetMeta {
+  id: number;
+  label: string;
+  type: NonNullable<TargetOptions['type']>;
+  depthTexture: boolean;
   bpp: number;
   depth: boolean;
   samples: number;
@@ -261,11 +315,39 @@ interface PoolEntry {
   written: boolean;
   /** performance.now() of the last lease (entries unused for a while are freed). */
   used: number;
+  /** Label and owner of the current or last lease (dev inspector). */
+  by: { label: string; owner: string };
+  /** Frame number (endFrame count) of the last lease. */
+  frame: number;
 }
 
 interface TransientImpl extends Transient {
   entry: PoolEntry | null;
+  label: string;
+  owner: string;
 }
+
+const PEEK_FRAG = `
+uniform sampler2D tSrc;
+uniform int uMode;
+uniform float uExposure;
+vec3 srgb(vec3 c) {
+  c = max(c, 0.0);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+void main() {
+  vec4 c = texture(tSrc, vUv);
+  vec3 v;
+  if (uMode == 2) v = vec3(c.a);
+  else if (uMode == 3) v = vec3(1.0 - pow(clamp(c.r, 0.0, 1.0), max(uExposure, 1e-3)));
+  else if (uMode == 1) { v = c.rgb * uExposure; v = srgb(v / (1.0 + v)); }
+  else v = c.rgb * uExposure;
+  bvec4 bad = bvec4(isnan(c.r) || isinf(c.r), isnan(c.g) || isinf(c.g), isnan(c.b) || isinf(c.b), isnan(c.a) || isinf(c.a));
+  if (any(bad)) v = vec3(1.0, 0.0, 1.0);
+  o = vec4(v, 1.0);
+}
+`;
+const PEEK_MODES = { rgb: 0, linear: 1, alpha: 2, depth: 3 } as const;
 
 export interface GfxOptions {
   /** Warn when a transient target is read (or blended over) before it was written in the frame. */
@@ -333,6 +415,19 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
   const compilers = new Set<() => void>();
   const warnedReads = new WeakSet<object>();
   let lastTrim = 0;
+  let nextId = 1;
+  /** Frames ended (endFrame): a pooled target leased in the frame just presented counts as in use. */
+  let frames = 0;
+  const ownerNames = new WeakMap<object, string>();
+  const nameOf = (owner: object | null): string => {
+    if (!owner) return 'deck';
+    const n = ownerNames.get(owner);
+    if (n) return n;
+    const id = (owner as { id?: unknown }).id;
+    return typeof id === 'string' ? id : owner.constructor?.name ?? 'owner';
+  };
+  let peekOpts: PeekOptions | null = null;
+  let peekPass: Pass | null = null;
 
   const scaled = (n: number, s: number) => Math.max(1, Math.round(n * s));
 
@@ -354,8 +449,59 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       t.depthTexture = new DepthTexture(t.width, t.height, FloatType);
       t.depthTexture.minFilter = t.depthTexture.magFilter = NearestFilter;
     }
-    targets.set(t, { bpp: BYTES[o.type ?? 'u8'], depth: !!o.depth || !!o.depthTexture, samples: o.samples ?? 0, mips: !!o.mips, scale, fixed, owner, parked: false, pool: null });
+    targets.set(t, {
+      id: nextId++,
+      label: o.label ?? '',
+      type: o.type ?? 'u8',
+      depthTexture: !!o.depthTexture,
+      bpp: BYTES[o.type ?? 'u8'],
+      depth: !!o.depth || !!o.depthTexture,
+      samples: o.samples ?? 0,
+      mips: !!o.mips,
+      scale,
+      fixed,
+      owner,
+      parked: false,
+      pool: null,
+    });
     return t;
+  }
+
+  /** Estimated bytes of a target: colour (+ mips), the multisampled renderbuffer, depth. */
+  const bytesOf = (t: RenderTarget, m: TargetMeta): number => {
+    const px = t.width * t.height;
+    let b = px * m.bpp * (m.mips ? 4 / 3 : 1);
+    if (m.samples > 0) b += px * m.bpp * m.samples; // multisampled renderbuffer + resolved texture
+    if (m.depth) b += px * 4 * Math.max(1, m.samples);
+    return b;
+  };
+
+  function drawPeek(p: PeekOptions): void {
+    let src: RenderTarget | null = null;
+    for (const [t, m] of targets) if (m.id === p.id) src = t;
+    if (!src) return;
+    const tex = p.mode === 'depth' ? src.depthTexture : src.texture;
+    // a compare sampler (shadow maps) cannot be read through a plain sampler2D
+    if (!tex || (p.mode === 'depth' && src.depthTexture?.compareFunction)) return;
+    if (!peekPass) {
+      peekPass = pass(PEEK_FRAG, { tSrc: null, uMode: 0, uExposure: 1 }, { label: 'dev:peek' });
+      warnedReads.add(peekPass); // it may show a pooled target's earlier frame on purpose: no read warnings
+    }
+    const u = peekPass.uniforms;
+    u.tSrc!.value = tex;
+    u.uMode!.value = PEEK_MODES[p.mode];
+    u.uExposure!.value = p.exposure;
+    const [fx, fy, fw, fh] = p.rect;
+    const W = canvasSize.x;
+    const H = canvasSize.y;
+    const w = Math.max(1, Math.round(fw * W));
+    const h = Math.max(1, Math.round(fh * H));
+    renderer.setViewport(Math.round(fx * W), H - Math.round(fy * H) - h, w, h);
+    try {
+      peekPass.render(null);
+    } finally {
+      renderer.setViewport(0, 0, W, H);
+    }
   }
 
   // ---------- transient pool ----------
@@ -366,7 +512,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     let e = list.find((x) => x.lease === null);
     if (!e) {
       const target = makeTarget(o, null);
-      e = { target, lease: null, written: false, used: 0 };
+      e = { target, lease: null, written: false, used: 0, by: { label: '', owner: '' }, frame: 0 };
       targets.get(target)!.pool = e;
       pooledTex.set(target.texture, e);
       if (target.depthTexture) pooledTex.set(target.depthTexture, e);
@@ -375,6 +521,9 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
     e.lease = h;
     e.written = false;
     e.used = performance.now();
+    e.by.label = h.label;
+    e.by.owner = h.owner;
+    e.frame = frames;
     h.entry = e;
     leased.add(e);
     return e.target;
@@ -528,7 +677,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
         const lh = Math.ceil(H / n);
         if (!low || low.width !== lw || low.height !== lh) {
           if (low) owner.free(low);
-          low = owner.target({ width: lw, height: lh, type: 'half' });
+          low = owner.target({ width: lw, height: lh, type: 'half', label: `${label} samples` });
         }
         temporal.jitter(n, jit);
         // fragment centre (L + 0.5) / lw  ->  output position (L*n + cell + 0.5 + h) / W
@@ -634,6 +783,8 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       const key = poolKey(o);
       const h: TransientImpl = {
         entry: null,
+        label: o.label ?? '',
+        owner: nameOf((this as Gfx | undefined)?.owner ?? null),
         get target() {
           return h.entry ? h.entry.target : lease(h, o, key);
         },
@@ -647,6 +798,7 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       return h;
     },
     endFrame() {
+      frames++;
       temporal.advance();
       for (const e of [...leased]) unlease(e);
       const now = performance.now();
@@ -716,9 +868,11 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       presentPass.uniforms.uUpscale!.value = up ? 1 : 0;
       presentPass.uniforms.uSharpen!.value = up ? Math.min(0.35, (canvasSize.x / src.width - 1) * 0.5) : 0;
       presentPass.render(null);
+      if (peekOpts) drawPeek(peekOpts); // before endFrame: pooled targets still hold this frame
       api.endFrame();
     },
-    scoped(owner) {
+    scoped(owner, name) {
+      if (name) ownerNames.set(owner, name);
       const s = Object.create(api) as Gfx;
       Object.defineProperty(s, 'owner', { value: owner });
       s.target = (o) => makeTarget(o, owner);
@@ -740,15 +894,39 @@ export function createGfx(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext,
       for (const [t, m] of targets) {
         if (m.parked) parked++;
         if (m.pool) pooled++;
-        const px = t.width * t.height;
-        let b = px * m.bpp * (m.mips ? 4 / 3 : 1);
-        if (m.samples > 0) b += px * m.bpp * m.samples; // multisampled renderbuffer + resolved texture
-        if (m.depth) b += px * 4 * Math.max(1, m.samples);
-        bytes += b;
+        bytes += bytesOf(t, m);
       }
       return { targets: targets.size, parked, pooled, leased: leased.size, bytes };
     },
+    targetList() {
+      const out: TargetInfo[] = [];
+      for (const [t, m] of targets) {
+        const e = m.pool;
+        out.push({
+          id: m.id,
+          label: e ? e.by.label : m.label,
+          owner: e ? e.by.owner || 'pool' : nameOf(m.owner),
+          width: t.width,
+          height: t.height,
+          type: m.type,
+          samples: m.samples,
+          depth: m.depth,
+          depthTexture: m.depthTexture,
+          compare: !!t.depthTexture?.compareFunction,
+          mips: m.mips,
+          scale: m.fixed ? null : m.scale,
+          parked: m.parked,
+          kind: e ? (e.lease || e.frame >= frames - 1 ? 'leased' : 'idle') : 'own',
+          bytes: bytesOf(t, m),
+        });
+      }
+      return out;
+    },
+    peek(p) {
+      peekOpts = p;
+    },
     dispose() {
+      peekOpts = null;
       for (const p of [...passes]) p.dispose();
       for (const t of targets.keys()) t.dispose();
       targets.clear();

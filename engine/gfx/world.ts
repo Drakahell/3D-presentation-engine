@@ -182,6 +182,8 @@ export interface World {
   readonly origin: Vector3;
   /** Instance sets of this world (world.instances). */
   readonly sets: readonly InstanceSet[];
+  /** Depth layers (world.layer), in drawing order. */
+  readonly layers: readonly WorldLayer[];
   /** Lights, environment and fog of every material made by `mat` (engine/world/lights.ts). */
   readonly lights: Lights;
   /** Material factory: pbr and custom materials lit by `lights` (engine/world/materials.ts). */
@@ -290,6 +292,20 @@ export interface WorldView {
 
 const views = new WeakMap<World, WorldView>();
 
+/** Dev inspector's free camera: draws a world from this pose instead of its own (dev builds only). */
+const devPoses = new WeakMap<World, SteerPose>();
+
+/**
+ * Dev builds: draw every frame of `world` from `pose` (null: its own camera again),
+ * over transitions' steering too. The camera object keeps the scene's pose, so
+ * scene logic, `project` and copied shots are unaffected (engine/dev/inspector.ts).
+ */
+export function devSteer(world: World, pose: SteerPose | null): void {
+  if (!import.meta.env.DEV) return;
+  if (pose) devPoses.set(world, pose);
+  else devPoses.delete(world);
+}
+
 
 /** The post-chain view of a world (see WorldView). */
 export function worldView(world: World): WorldView {
@@ -307,7 +323,7 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
   const scene = new Scene();
   const camera = new PerspectiveCamera(o.fov ?? 35, 16 / 9, o.near ?? 0.05, o.far ?? 500);
   const samples = o.samples ?? 4;
-  const targetOpts = { type: 'half', samples, depthTexture: true, scale: o.scale } as const;
+  const targetOpts = { type: 'half', samples, depthTexture: true, scale: o.scale, label: 'world' } as const;
   const own = o.persistent ? gfx.target(targetOpts) : null;
   const lease = own ? null : gfx.transient(targetOpts);
   const getTarget = (): RenderTarget => own ?? lease!.target;
@@ -605,13 +621,14 @@ export function createWorld(gfx: Gfx, o: WorldOptions = {}): World {
     focus: null,
     origin,
     sets,
+    layers,
     lights,
     mat,
     steer(pose) {
       steering = pose;
     },
     draw() {
-      const steered = steering;
+      const steered = (import.meta.env.DEV ? devPoses.get(world) : undefined) ?? steering;
       steering = null;
       if (steered) {
         kept.pos.copy(camera.position);

@@ -60,7 +60,7 @@ export class TransitionHost {
     private readonly gfx: Gfx,
     view: View,
   ) {
-    this.fx = createFx(gfx.scoped(this), view);
+    this.fx = createFx(gfx.scoped(this, 'transitions'), view);
     const host = this;
     this.reader = {
       get<K extends HandoffKind>(kind: K, side: Side): HandoffValues[K] | null {

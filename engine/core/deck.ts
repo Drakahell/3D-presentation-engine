@@ -14,6 +14,8 @@ import { TransitionHost } from '../fx/host';
 import { TransitionRegistry, type TransitionDef, type TransitionRef } from '../fx/transition';
 import { createContext, createGfx, type Gfx, type GfxStats, type RenderTarget } from '../gfx/gfx';
 import { instrumentGl } from '../gfx/glstats';
+import { worldsOf } from '../gfx/owned';
+import type { World } from '../gfx/world';
 import type { ProfileReport } from '../gfx/profiler';
 import { createPost, type PostOptions } from '../gfx/post';
 import { GpuTimer, PROFILES, profileOf, Quality, type Knob, type ProfileName, type QualityInfo, type QualityOptions } from '../gfx/quality';
@@ -294,6 +296,8 @@ export interface Deck {
      */
     measure(frames: number): number;
     state(): DebugState;
+    /** Worlds the scene at `index` made (createWorld through its gfx), in creation order: the dev inspector reads them. */
+    worlds(index: number): readonly World[];
   };
   dispose(): void;
 }
@@ -436,9 +440,9 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
   );
 
   // Deck-owned targets (never parked). Half float keeps precision for the final dither.
-  const A = gfx.target({ type: 'half' });
-  const B = gfx.target({ type: 'half' });
-  const OUT = gfx.target({ type: 'half' });
+  const A = gfx.target({ type: 'half', label: 'frame A' });
+  const B = gfx.target({ type: 'half', label: 'frame B' });
+  const OUT = gfx.target({ type: 'half', label: 'frame out' });
 
   let cur = -1;
   let queued = false;
@@ -1532,6 +1536,7 @@ export async function createDeck(opts: DeckOptions): Promise<Deck | null> {
           startup: { ...startup },
         };
       },
+      worlds: (index) => (hosts[index] ? worldsOf(hosts[index]) : []),
       state() {
         const r = th.run;
         const h = r ? r.to : hosts[Math.max(0, cur)]!;

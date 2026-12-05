@@ -31,7 +31,7 @@ export const fold: TransitionDef = {
   params: { strips: 7, from: 'auto' },
   linked: { exit: [0, 0.6], enter: [0.4, 1] },
   create({ gfx, view }) {
-    const scratch = gfx.target({ type: 'half', depth: true, samples: 4 });
+    const scratch = gfx.target({ type: 'half', depth: true, samples: 4, label: 'fold scratch' });
     const back = new Vector3();
     const uView = new Vector4();
     const material = new RawShaderMaterial({

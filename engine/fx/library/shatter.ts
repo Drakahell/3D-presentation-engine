@@ -90,7 +90,7 @@ export const shatter: TransitionDef = {
   params: { cells: 42, seed: 5, spread: 700, mode: 'burst' },
   linked: { exit: [0, 0.4], enter: [0.3, 1] },
   create({ gfx, view }) {
-    const scratch = gfx.target({ type: 'half', depth: true, samples: 4 });
+    const scratch = gfx.target({ type: 'half', depth: true, samples: 4, label: 'shatter scratch' });
     const bg = gfx.pass(bgFrag, { tSrc: null, uLight: 1 }, { label: 'shatter.bg' });
     const uView = new Vector4();
     const uImpact = new Vector2();

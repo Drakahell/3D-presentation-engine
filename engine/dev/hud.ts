@@ -7,10 +7,14 @@
 //   controls    pause, +1 frame, handoffs on/off, quality tier, copy the frame address
 //   profile     GPU ms per section (self / with children), draw calls, over 1 s windows
 //
+// I opens the inspector (engine/dev/inspector.ts): scene tree, camera, render targets, graphs.
+//
 // Every scrub goes through deck.debug.seek, so what you see is exactly what
 // `npm run capture -- <deck> "<address>"` renders.
 import type { DebugState, Deck } from '../core/deck';
+import { profileFeed, type ProfileWindow } from './feed';
 import { onShaderReload } from './hot';
+import { mountInspector } from './inspector';
 
 const CSS = `
 #deck-hud{position:fixed;left:10px;top:10px;z-index:10;width:480px;padding:10px 12px;border-radius:8px;
@@ -185,23 +189,23 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   const lvlv = el('lvlv') as HTMLInputElement;
   lvlv.addEventListener('input', () => void deck.audio.level(lvl.value, Number(lvlv.value)));
   lvl.addEventListener('change', () => (lvlv.value = String(deck.audio.level(lvl.value))));
-  // --- profiler: 1 s windows (restarting keeps each report cheap and current)
-  let profiling = false;
-  let profAt = 0;
+  // --- profiler: 1 s windows (restarting keeps each report cheap and current), shared with the inspector
+  const feed = profileFeed(deck);
+  let unfeed: (() => void) | null = null;
   const profOut = el('profout');
   el('prof').addEventListener('click', () => {
-    profiling = !profiling;
-    deck.debug.profile(profiling);
-    profAt = performance.now();
-    profOut.hidden = !profiling;
-    profOut.textContent = profiling ? 'collecting…' : '';
-    el('prof').classList.toggle('on', profiling);
+    if (unfeed) {
+      unfeed();
+      unfeed = null;
+    } else unfeed = feed.subscribe(showProfile);
+    const on = unfeed !== null;
+    profOut.hidden = !on;
+    profOut.textContent = on ? 'collecting…' : '';
+    el('prof').classList.toggle('on', on);
   });
   const ms = (v: number | null | undefined) => (v === null || v === undefined ? '   –  ' : v.toFixed(2).padStart(6));
-  const showProfile = () => {
-    const f = deck.debug.profile().frames;
-    deck.debug.profile(true); // next window
-    if (!f) return;
+  function showProfile(w: ProfileWindow) {
+    const f = w.frames;
     const lines = [
       `${f.frames} frames · cpu ${f.cpu.median.toFixed(2)} (p95 ${f.cpu.p95.toFixed(2)}) · gpu ${f.gpu ? `${f.gpu.median.toFixed(2)} (p95 ${f.gpu.p95.toFixed(2)})` : 'n/a'} ms`,
       `${f.calls} calls · ${(f.triangles / 1e3).toFixed(0)}k tris · ${(f.points / 1e3).toFixed(0)}k pts · ${f.instances} objects`,
@@ -212,7 +216,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       lines.push(`${ms(s.selfMs)} ${ms(s.totalMs)} ${s.calls.toFixed(0).padStart(5)}  ${'  '.repeat(s.depth)}${s.path.split(' > ').pop()}`);
     }
     profOut.textContent = lines.join('\n');
-  };
+  }
   tier.addEventListener('change', () => deck.debug.tier(tier.value === 'auto' ? null : Number(tier.value)));
   preset.addEventListener('change', () => deck.debug.quality(preset.value === 'auto' ? null : (preset.value as 'ultra' | 'high' | 'mid' | 'low')));
   el('copy').addEventListener('click', () => {
@@ -224,6 +228,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
   });
 
   const offReload = onShaderReload((file) => msg(`↻ ${file}`, 'hot'));
+  const unmountInspector = mountInspector(deck);
 
   // Give the keyboard back to the deck after using a control: otherwise Space
   // would press the focused button and arrows would move the slider instead of
@@ -268,10 +273,7 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
       (m.budget ? `budget ${mb(m.bytes)}/${m.budget} MB${m.tight ? ' (tight)' : ''} · ` : '') +
       `targets ${t.targets} (${t.parked} parked, ${t.pooled} pooled) · ~${mb(t.bytes)} MB` +
       (g ? ` · gl ${mb(g.textures + g.renderbuffers + g.buffers)} MB (tex ${mb(g.textures)}, rb ${mb(g.renderbuffers)}, buf ${mb(g.buffers)})` : '');
-    if (profiling && now - profAt > 1000) {
-      profAt = now;
-      showProfile();
-    }
+
     const a = st.audio;
     el('aud').textContent = !a.enabled
       ? 'audio off'
@@ -335,6 +337,8 @@ export function mountHud(deck: Deck, { show = false } = {}): () => void {
     cancelAnimationFrame(raf);
     window.removeEventListener('keydown', onKey);
     offReload();
+    unfeed?.();
+    unmountInspector();
     root.remove();
     style.remove();
   };

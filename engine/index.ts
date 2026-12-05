@@ -58,7 +58,7 @@ export type {
   Side,
   Vec2,
 } from './fx/handoff';
-export type { DrawOptions, Gfx, Pass, PassOptions, RenderTarget, Rgba, TargetOptions, Transient, Uniforms } from './gfx/gfx';
+export type { DrawOptions, Gfx, Pass, PassOptions, PeekOptions, RenderTarget, Rgba, TargetInfo, TargetOptions, Transient, Uniforms } from './gfx/gfx';
 export type { TemporalClock, TemporalOptions } from './gfx/temporal';
 export { STAGE_H, STAGE_W, type View } from './gfx/view';
 export {
