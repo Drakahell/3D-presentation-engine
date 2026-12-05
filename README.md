@@ -43,6 +43,10 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
 - `fxlab` — the transition library on a stand (stage 16): 9 scenes (a gallery with a window, a particle swarm,
   instanced crystals, titles, four flat looks), each library transition between neighbours that hand it what it
   reads; `swarm > crystals` is the reference where particles of A become geometry of B.
+- `cinelab` — the cinematic transitions (`cinematic`, below) on a stand: 23 scenes borrowed from `fxlab` plus a
+  gate (a ring among columns) and a planet; each transition runs between a world scene with a mesh subject, items
+  or a flat picture on either side, then again with other params (variants: a ring occluder, a truck whip pan,
+  ribbed glass, a hexagonal tunnel, the planet as occluder…).
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -246,6 +250,41 @@ createDeck({ transitions: [...library], scenes: [a, { ...b, enter: { use: 'morph
 
 Every one works with and without its handoffs, both ways, hurried and scrubbed (liquid replays its
 simulation to any p, so it is deterministic too). The `fxlab` deck shows each between fitting neighbours.
+
+### Cinematic transitions (`cinematic`, same package)
+
+```ts
+import { cinematic } from '@engine/fx/library';       // or { whipPan, match, tunnel, … }
+createDeck({ transitions: [...library, ...cinematic], scenes: [a, { ...b, enter: { use: 'orbit', params: { direction: 'up', angle: 50 } } }] });
+```
+
+Common params (each transition reads only what it needs): `duration` (seconds), `ease` (a name of `ease`, remaps
+p), `intensity` (1 = as designed), `direction` ('left', 'up-right', degrees, `[x, y]`), `seed`; and for the ones
+that are *about* something, `target` / `radius` / `origin`. **Subjects** (`engine/fx/library/cine.ts`): a
+transition never looks for a named object — it asks the scene's handoffs, in order `mesh` (bounding sphere) ›
+`instances` (centre and spread) › `portal` › the camera's look target; `target` overrides with a world point or
+one of those kinds, per side as `{ a, b }`. A scene without a world has a 2D subject: `origin`, the `point`
+handoff, else the centre. Everything works with no handoff at all (visual tests `#fallback`).
+
+| id | what happens | handoffs | params (besides the common ones) |
+|---|---|---|---|
+| `glitch` | bands slip, channels part, macroblocks flash in clusters, rows flip to B; stepped like a broken stream | — | `frequency`, `split`, `blocks`, `rate` 22 |
+| `whip-pan` | a snap turn (or slide) of the camera; the cut at peak motion blur; B continues the swing | camera, hdr | `angle` 55, `mode` 'pan' \| 'truck', `blur` |
+| `dolly-zoom` | vertigo: travel along the line to the subject while the lens keeps it the same size; B continues the move | camera, mesh, instances, point, hdr | `amount` 1.4 (log2 of the distance; < 0 pushes in), `blur` |
+| `prism` | cut glass: facets shift, magnify and turn the picture and split it by wavelength; they pass to B along a sweep | point | `shape` 'facets' \| 'bars' \| 'radial', `cells` 5, `dispersion` |
+| `liquid-portal` | an SDF membrane (rippling core, fbm warp, stretch, merging droplets) opens and floods; meniscus refraction | point, palette | `stretch`, `wobble`, `scale`, `viscosity`, `lobes`, `rim` |
+| `occlusion` | the camera trucks past something at the lens; the cut follows its centre line, behind it | camera, mesh, palette | `occluder` 'pillar' \| 'wall' \| 'ring' \| 'arch' \| 'frame' \| 'mesh' \| a BufferGeometry, `travel`, `color`, `focus`, `spin` |
+| `orbit` | both cameras fly one arc about their subjects; B comes round along a curved front | camera, mesh, instances, point, hdr | `angle` 70, `zoom`, `blur` |
+| `disintegrate` | the frame falls apart into grains (GPU, from `gl_VertexID`), A's mesh bursts in 3D; B gathers on the same flow | point, mesh, camera, mask, palette | `front` 'auto' \| 'sweep' \| 'radial' \| 'noise' \| 'object', `drift`, `swirl`, `turbulence`, `density`, `samples` |
+| `fly-through` | the camera rushes through A's subject (along a ring's or gate's axis, a portal's normal) or through a structure it brings; flash at the crossing | camera, mesh, portal, point, hdr, palette | `structure` 'ring' \| … \| a BufferGeometry \| 'none', `exit` [x, y, z], `pull`, `flash`, `blur` |
+| `match` | both subjects framed alike, A's turns into B's as dense splats paired in place (no shared topology needed) | mesh, instances, camera, point | `frame` 0.3, `samples`, `bulge` |
+| `tunnel` | A tears open, a procedural tube races past, the far end opens on B | camera, palette, hdr | `style` 'rings' \| 'grid' \| 'hex' \| 'stream', `sides`, `twist`, `bend`, `density`, `glow`, `speed`, `colors` |
+
+Camera moves steer the scenes' own worlds (`before`) and blur them by their real motion (a clip-to-clip
+reprojection from the two poses, with the scene's depth when its `hdr` handoff carries it); flat scenes get a 2D
+equivalent (slide, warp, turning card, zoom). Props (`props.ts`: `PropLayer`, built-in shapes) are drawn by the
+transition with a lens matching the scene's, so a scene's world is never modified. Quality: taps follow the
+profile's `detail` and `post.mb`, grains and splats its `particles`.
 
 ## 3D worlds
 

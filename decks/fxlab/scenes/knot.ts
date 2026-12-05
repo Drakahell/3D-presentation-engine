@@ -53,6 +53,7 @@ export const knot: SceneDef = {
     return {
       update(s) {
         k.rotation.set(0.4, s.t * 0.4, 0);
+        k.updateMatrixWorld(); // the mesh handoff's matrix is fresh before the first draw
         w.shots(s, { pos: [0.6, 2.2, 7.5], look: [0.6, 1.3, -0.5] }, [{ beat: 1, pos: [-0.4, 1.9, 6.8], look: [0.5, 1.3, -0.5], ease: ease.io3 }]);
       },
       render: (out) => sh.render(out),
