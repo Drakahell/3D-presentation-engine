@@ -47,6 +47,8 @@ The deck name is a folder in `decks/`; `sandbox` is the default.
   gate (a ring among columns) and a planet; each transition runs between a world scene with a mesh subject, items
   or a flat picture on either side, then again with other params (variants: a ring occluder, a truck whip pan,
   ribbed glass, a hexagonal tunnel, the planet as occluder…).
+- `planetlab` — the engine planets (`createPlanet`, below) on a stand: terran, ocean, rock, ice, lava and a ringed
+  gas giant, each seen whole, at the terminator and against the light (visual tests `tests/visual/planetlab`).
 - `stardust` — «Звёздная пыль», the first real talk (Russian, ~20 min): the life of a star from a cold cloud to
   the atoms we are made of. 14 scenes, 48 beats with speaker notes, transitions `warp`, `dust` (real grains),
   `accrete`, `eclipse`, `spectrum`. Every scene but the raymarched cloud is 3D: opening (ESO Milky Way
@@ -99,10 +101,12 @@ engine/              shared engine (public API: engine/index.ts, import as '@eng
   audio/             sound: AudioEngine (buses, beds, voices), synth worker, DSP toolkit, sound definitions
   world/             world core: InstanceSet (chunk grid, LOD), impostors, generators + worker, camera rig,
                      tracks; lights (presets, environment), materials (pbr, custom hooks), shadows (static,
-                     cascades), volumetric light (shaders/volume.frag.glsl)
+                     cascades), volumetric light (shaders/volume.frag.glsl), planets (planet.ts: baked maps,
+                     per-pixel sphere, atmosphere, rings)
   shaderlib/         GLSL library: color, tonemap, hash, dither, noise, sdf, homography, filter (bicubic sampling),
                      camera, msaa, instance + instance-fade (InstanceSet materials), impostor,
-                     lighting (GGX/Smith/Schlick/Lambert), ibl, shadow, lights (a world's light in a shader)
+                     lighting (GGX/Smith/Schlick/Lambert), ibl, shadow, lights (a world's light in a shader),
+                     simplex (3D simplex noise, fbm, ridged, warp), atmosphere (single scattering, Chapman)
   ui/                loading screen, overview/help/notices (show.ts), presenter window and its link,
                      runtime thumbnails, still-image fallback, full screen on the other monitor + wake lock
   gfx/profiler.ts    frame profiler: GPU ms per labelled section, CPU ms, draw counters (debug.profile)
@@ -305,6 +309,46 @@ equivalent (slide, warp, turning card, zoom). Props (`props.ts`: `PropLayer`, bu
 transition with a lens matching the scene's, so a scene's world is never modified. Quality: taps follow the
 profile's `detail` and `post.mb`, grains and splats its `particles`.
 
+### 3D transitions of your own: the stage (`createStage`, `engine/fx/stage.ts`) and models (`engine/fx/gltf.ts`)
+
+A deck is not tied to the library: any transition may build a 3D moment of its own. The stage is a full engine
+world owned by the transition (engine materials, lights, shadows, instance sets, planets, models), drawn
+between the scenes and laid over A, B or the transition's own mix of them.
+
+```ts
+import { createStage } from '@engine';
+import { loadModel } from '@engine/fx/gltf';              // separate module: only decks that load models carry the loader
+import shipUrl from '../assets/ship.glb?url';            // the single-file build inlines it
+
+create({ gfx, view }) {
+  const stage = createStage({ gfx, view }, { lights: 'space' });   // fov/near/far/samples, any light preset
+  void loadModel(stage.world, shipUrl, { fit: 2 }).then((m) => stage.world.scene.add(m));
+  return {
+    render({ A, B, out, p, handoff }) {
+      stage.follow(handoff, p);                           // A's camera at 0, B's at 1 (fov, lens shift, slerp)
+      // … pose objects (world units of the followed scene, or in the camera's frame) …
+      stage.render(p < .5 ? A : B, out, handoff, { occlude: p < .5 ? 'a' : 'b' });
+    },
+    dispose: () => stage.dispose(),
+  };
+}
+```
+
+- `follow(handoff, 'a' | 'b' | t)`: the stage camera takes a scene's pose (its `camera` handoff) or a blend of
+  both; objects placed in that scene's world coordinates appear in it. With no camera handoff it keeps the pose
+  you set (flat scenes).
+- `render(base, out, handoff, { occlude, exposure, opacity, tonemap })`: the stage's linear HDR is exposed with
+  the scene's own chain exposure (its `hdr` handoff) and tone mapped like a post chain, then laid over `base`
+  (display-referred: A, B or your mix). `occlude: side` hides stage objects behind that scene's own geometry —
+  both depths linearised; valid while following that side.
+- `loadModel(world, src, { fit, castShadow, material })`: glTF/GLB (URL or bytes) with every mesh on the world's
+  own materials (`world.mat.pbr` from base colour, metal-roughness, normal, emission maps, opacity, sides), so
+  stage lights, IBL and shadows apply; `disposeModel(root)`. Static meshes (skins drawn as saved, no animation).
+- Examples: `voyager` in `decks/worlds/transitions` (a procedural Voyager probe crosses the lens, B opens from
+  behind its dish; the probe is built from engine materials with GLSL hooks for panel seams and crinkled foil)
+  and `rock-pass` in `decks/planetlab/transitions` (a glTF asteroid rises from behind A's planet — hidden by A's
+  depth — and tumbles past while A dissolves into B; `assets/make-asteroid.mjs` writes the GLB).
+
 ## 3D worlds
 
 ```ts
@@ -452,6 +496,48 @@ update(s) { mat.time = s.t; }                               // uTime of every ma
 - Bench `pbr` (RTX 5060, 1080p): the `lights` scene on engine materials with IBL and a static shadow 2.2 ms GPU
   (three's version 1.6 ms, re-drawing its shadow every frame); 20 000 rocks at sunset with 3 cascades 1.1 ms
   held, 2.9 ms in flight (1.5 ms of it re-drawing the cascades), CPU ≤ 0.6 ms.
+
+### Planets (`createPlanet`, `engine/world/planet.ts`)
+
+```ts
+const earth = createPlanet(gfx, { kind: 'terran', radius: 2, seed: 3, clouds: .55, cities: 1, atmosphere: true });
+world.scene.add(earth.object);                       // transform it: tilt, spin, position (uniform scale = radius)
+update(s) { earth.setSun(sunDir, 6); earth.update(s.t); earth.object.rotation.y = s.t * .02; }
+restore() { earth.rebake(); }                        // maps are baked once: redo them after a context loss
+dispose() { earth.dispose(); }
+```
+
+- The world is baked once on the GPU into two equirectangular maps (`shaders/planet-bake.frag.glsl`, simplex
+  noise from `shaderlib/simplex`): albedo + height (half float) and clouds / ocean / glow / ice (8 bit), 4096×2048
+  by default (`resolution`; 2048 on the `low` profile, 512 on a software renderer so tests stay fast), in
+  strips (no watchdog resets on small GPUs). Each planet compiles only its own generator (`KIND`, `STAGE`
+  defines). Kinds: `terran` (continents from warped fbm, ridged ranges, climate biomes, snow, polar caps,
+  shelves, city lights in clusters, towns and roads), `ocean`, `rock` (four octaves of craters, young ones with
+  bright rims and rays), `ice` (lineae, chaos terrain), `lava` (glowing cracks and lakes), `gas` (sheared zonal
+  bands, vortices). Clouds: weather belts, cyclones with log-spiral arms and eyes, wind streaks. Palettes:
+  `colors`, six per kind (see `PALETTES` in the file).
+- Drawn per pixel: a coarse proxy sphere (back faces, so it works inside the air too) marks the pixels, the
+  fragment shader intersects the exact sphere and writes its true depth — a sharp limb at any size, the maps'
+  full detail, procedural grain when the camera comes closer than the maps reach. Lighting: height-map relief,
+  the sun through the air (reddened near the terminator), cloud shadows on the ground and relief on the cloud
+  tops, a GGX glint on water (Fresnel, sky reflection at the limb), glossy ice, city lights on the night side
+  under the clouds or molten glow everywhere, skylight in the shadows.
+- `atmosphere: true | { rayleigh, mie, ozone, height, mieHeight, top, g }`: single scattering
+  (`shaderlib/atmosphere`: Rayleigh, Mie, an ozone-like absorber, Chapman column densities, the planet's
+  shadow in its air) between the eye and the ground in the surface pass, and against space in a blended shell
+  (premultiplied). Scale heights are exaggerated from Earth's (default .007 radii) so the air reads at deck
+  scale; tint other skies with `rayleigh` (warm for a hazy giant).
+- `ring: { inner, outer, colors, opacity, seed }`: a radial profile (broad and fine bands, a division, soft
+  edges) lit on the sunny face (Lommel–Seeliger, bright at grazing sun) and glowing by forward scattering from
+  the dark face; the planet's shadow crosses it and it shades the planet.
+- Light units: `setSun(dir, irradiance)` with the world's linear exposure (≈ 3–8 for a deck's night grade).
+  Memory per planet at 4096: ~130 MB with mips; give background planets `resolution: 2048` (~32 MB).
+- Real maps: `maps: { day, water, night? }` (or `planet.useMaps(maps)` once the textures load, `null` to go
+  back) replaces the generator: albedo from `day` (sRGB), the ocean (glint, shelves) from the `water` mask, city
+  lights from `night`; clouds, relief grain and the air stay procedural. The «Другие миры» Earth uses NASA's
+  Blue Marble and Black Marble (`decks/worlds/assets`, public domain, credited in its `SCRIPT.md`).
+- The sun as a point: `sunAt(position | null, irradiance)` lights the planet from a world position each frame
+  (a star in the same scene); `fade` (0..1) fades surface, air and ring together.
 
 ### Post v2: TAA, occlusion, depth of field, motion blur, volumes, temporal passes (stage 15)
 

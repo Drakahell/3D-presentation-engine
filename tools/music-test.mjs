@@ -49,7 +49,7 @@ try {
     if (m.type() === 'warning' && m.text().startsWith('[audio]')) problems.push(`warning: ${m.text()}`);
   });
   await trapErrors(page);
-  await page.goto(fileUrl(html, '?debug&audio=on'));
+  await page.goto(fileUrl(html, '?debug&audio=on'), { waitUntil: 'commit' });
   const started = await waitForDeck(page);
   if (started !== 'ok') throw new Error(`the deck did not start: ${started}`);
 

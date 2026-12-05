@@ -52,7 +52,7 @@ export const spectrum: SceneDef = {
     world.scene.add(star.group);
     const sunCol = new Color().copy(star.u.uColor.value).multiplyScalar(3.5);
 
-    const planet = planetBody({ kind: 'ocean', colors: ['#0a1c34', '#1d3550', '#cfd8e6'], seed: 9, atmo: '#9cc4ff', atmoAmount: 1, clouds: 0.7, radius: PR, detail: 96, ambient: 0.002 });
+    const planet = planetBody(gfx, { kind: 'ocean', colors: ['#0a1c34', '#1d3550', '#cfd8e6'], seed: 9, atmo: '#9cc4ff', atmoAmount: 1, clouds: 0.7, radius: PR, res: 2048, ambient: 0.002 });
     world.scene.add(planet.mesh);
 
     const lu = {
@@ -149,7 +149,7 @@ export const spectrum: SceneDef = {
           world.project(v.copy(planet.mesh.position), v);
           return { x: v.x, y: v.y, r: 200 };
         },
-        mesh: () => ({ geometry: planet.mesh.geometry, matrix: planet.mesh.matrixWorld, world }),
+        mesh: () => ({ geometry: planet.surface.geometry, matrix: planet.surface.matrixWorld, world }),
         palette: () => ({ colors: ['#a9c9ff', '#ffb07a', '#7fdcff'] }),
       },
       render(out) {

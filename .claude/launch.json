@@ -14,6 +14,12 @@
       "port": 5173
     },
     {
+      "name": "dev-worlds",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--", "worlds"],
+      "port": 5173
+    },
+    {
       "name": "dev-bench",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev", "--", "bench"],

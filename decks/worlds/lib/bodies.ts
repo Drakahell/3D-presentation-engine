@@ -1,4 +1,5 @@
-// Stars, planets and orbits for the worlds deck: procedural shaders only.
+// Stars, planets and orbits for the worlds deck. Planets are the engine's
+// (engine/world/planet.ts); stars and orbits are the deck's own shaders.
 import {
   AdditiveBlending,
   BufferGeometry,
@@ -16,10 +17,10 @@ import {
   type IUniform,
   type Object3D,
 } from 'three';
+import { createPlanet, type AtmosphereOptions, type Gfx, type Planet, type PlanetColor, type PlanetKind as EnginePlanetKind, type PlanetMaps, type RingOptions } from '@engine';
 import vert from './body.vert.glsl';
 import glowFrag from './glow.frag.glsl';
 import glowVert from './glow.vert.glsl';
-import planetFrag from './planet.frag.glsl';
 import { blackbody } from './sky';
 import starFrag from './star.frag.glsl';
 
@@ -103,54 +104,119 @@ export function starBody(o: { kelvin?: number; radius?: number; bright?: number;
 }
 
 export type PlanetKind = 'gas' | 'rock' | 'ocean' | 'ice' | 'lava';
-const KIND: Record<PlanetKind, number> = { gas: 0, rock: 1, ocean: 2, ice: 3, lava: 4 };
 
 export interface PlanetBody {
-  mesh: Mesh;
+  /** The planet's object (move, spin, hide it). */
+  mesh: Group;
+  /** Its proxy sphere (handoffs: unit sphere scaled by the object). */
+  surface: Mesh;
+  planet: Planet;
+  /** Set these as before: the star's world position, its light, time, fade. */
   u: {
     uSunPos: U<Vector3>;
     uSunColor: U<Color>;
     uTime: U<number>;
     uFade: U<number>;
-    uAtmoAmount: U<number>;
-    uAmbient: U<number>;
-    uClouds: U<number>;
-    uA: U<Color>;
-    uB: U<Color>;
-    uC: U<Color>;
   };
   dispose(): void;
 }
 
-export function planetBody(o: {
-  kind: PlanetKind;
-  colors: [string, string, string];
-  seed?: number;
-  atmo?: string;
-  atmoAmount?: number;
-  clouds?: number;
-  radius?: number;
-  detail?: number;
-  ambient?: number;
-}): PlanetBody {
-  const u = {
-    uSunPos: { value: new Vector3() },
-    uSunColor: { value: new Color(3, 3, 3) },
-    uKind: { value: KIND[o.kind] },
-    uA: { value: lin(o.colors[0]) },
-    uB: { value: lin(o.colors[1]) },
-    uC: { value: lin(o.colors[2]) },
-    uSeed: { value: o.seed ?? 1 },
-    uAtmo: { value: lin(o.atmo ?? '#8fb6ff') },
-    uAtmoAmount: { value: o.atmoAmount ?? (o.atmo ? 1 : 0) },
-    uClouds: { value: o.clouds ?? 0 },
-    uTime: { value: 0 },
-    uAmbient: { value: o.ambient ?? 0.004 },
-    uFade: { value: 1 },
+/** sRGB hex mix, linear. */
+const mixHex = (a: string, b: string, t: number) => lin(a).lerp(lin(b), t);
+
+/**
+ * A planet on the engine's renderer (engine/world/planet.ts): baked maps, per
+ * pixel sphere, real air. The deck's kinds and three-colour palettes map onto
+ * the engine's: 'ocean' worlds here have land too (terran with a high sea).
+ * `res`: map width (hero planets 2048–4096, small ones 1024).
+ */
+export function planetBody(
+  gfx: Gfx,
+  o: {
+    kind: PlanetKind;
+    colors: [string, string, string];
+    seed?: number;
+    atmo?: string;
+    atmoAmount?: number;
+    clouds?: number;
+    radius?: number;
+    ambient?: number;
+    res?: number;
+    sea?: number;
+    ice?: number;
+    cities?: number;
+    relief?: number;
+    bands?: number;
+    craters?: number;
+    maps?: PlanetMaps | null;
+    ring?: RingOptions;
+    /** Engine palette (six, see engine/world/planet.ts) instead of the mapped one. */
+    palette?: PlanetColor[];
+    atmosphere?: AtmosphereOptions | false;
+  },
+): PlanetBody {
+  const [a, b, c] = o.colors;
+  const kind: EnginePlanetKind = o.kind === 'ocean' ? 'terran' : o.kind;
+  const pal: PlanetColor[] =
+    o.palette ??
+    (o.kind === 'gas'
+      ? [a, b, c, mixHex(a, b, 0.5).toArray() as [number, number, number], mixHex(b, c, 0.8).toArray() as [number, number, number], b]
+      : o.kind === 'rock'
+        ? [a, mixHex(a, b, 0.5).toArray() as [number, number, number], b, c, c, '#eeeef0']
+        : o.kind === 'ocean'
+          ? [a, mixHex(a, '#2a7aa0', 0.45).toArray() as [number, number, number], b, mixHex(b, c, 0.5).toArray() as [number, number, number], mixHex(b, '#5a5550', 0.5).toArray() as [number, number, number], c]
+          : o.kind === 'lava'
+            ? [a, b, c, '#000000', '#000000', '#000000']
+            : [a, mixHex(a, b, 0.5).toArray() as [number, number, number], b, c, '#9cc4e4', '#ffffff']);
+  // the old tint of the air becomes its Rayleigh colour (a blue tint gives about Earth's sky)
+  let atmosphere: AtmosphereOptions | false = false;
+  if (o.atmosphere !== undefined) atmosphere = o.atmosphere;
+  else if (o.atmo && (o.atmoAmount ?? 1) > 0) {
+    const t = lin(o.atmo);
+    const m = Math.max(t.r, t.g, t.b) || 1;
+    const k = 0.27 * (o.atmoAmount ?? 1);
+    atmosphere = { rayleigh: [(t.r / m) * k, (t.g / m) * k, (t.b / m) * k], mie: 0.012 * (o.atmoAmount ?? 1) };
+  }
+  const planet = createPlanet(gfx, {
+    kind,
+    radius: o.radius ?? 1,
+    seed: o.seed ?? 1,
+    resolution: o.res ?? 1024,
+    colors: pal,
+    sea: o.sea ?? (o.kind === 'ocean' ? 0.62 : undefined),
+    ice: o.ice ?? (o.kind === 'ocean' ? 0.35 : undefined),
+    clouds: o.clouds ?? 0,
+    cities: o.cities ?? 0,
+    relief: o.relief,
+    bands: o.bands,
+    craters: o.craters,
+    ambient: o.ambient ?? 0.002,
+    atmosphere,
+    ring: o.ring,
+    maps: o.maps ?? null,
+  });
+  const sunPos = new Vector3();
+  const sunCol = new Color(3, 3, 3);
+  planet.sunAt(sunPos);
+  const surface = planet.surface;
+  const before = surface.onBeforeRender;
+  // the deck's light units: irradiance without the 1/π of the engine's diffuse
+  surface.onBeforeRender = function (this: Mesh, ...args: Parameters<Mesh['onBeforeRender']>) {
+    (planet.uniforms.uSunColor!.value as Color).copy(sunCol).multiplyScalar(Math.PI);
+    before.apply(this, args);
   };
-  const mesh = new Mesh(sphereGeo(o.detail ?? 64), new RawShaderMaterial({ glslVersion: GLSL3, vertexShader: vert, fragmentShader: planetFrag, uniforms: u }));
-  mesh.scale.setScalar(o.radius ?? 1);
-  return { mesh, u, dispose: () => (mesh.material as RawShaderMaterial).dispose() };
+  return {
+    mesh: planet.object,
+    surface,
+    planet,
+    u: {
+      uSunPos: { value: sunPos },
+      uSunColor: { value: sunCol },
+      uTime: planet.uniforms.uTime as U<number>,
+      uFade: planet.uniforms.uFade as U<number>,
+    },
+    dispose: () => planet.dispose(),
+  };
 }
 
 /** A circular orbit line in the XZ plane (tilt it with the returned object's rotation). */

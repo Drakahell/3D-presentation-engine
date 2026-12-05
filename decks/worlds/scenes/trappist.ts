@@ -86,7 +86,7 @@ export const trappist: SceneDef = {
     sys.add(zone);
 
     const bodies = PLANETS.map((p, i) =>
-      planetBody({ kind: p.kind, colors: p.colors, seed: 30 + i * 7, atmo: p.atmo, atmoAmount: p.atmo ? 0.9 : 0, clouds: p.clouds ?? 0, radius: SIZE * p.r, detail: i === E ? 128 : 64, ambient: 0.003 }),
+      planetBody(gfx, { kind: p.kind, colors: p.colors, seed: 30 + i * 7, atmo: p.atmo, atmoAmount: p.atmo ? 0.9 : 0, clouds: p.clouds ?? 0, radius: SIZE * p.r, res: i === E ? 2048 : 1024, ambient: 0.003 }),
     );
     bodies.forEach((b) => sys.add(b.mesh));
     const orbits = PLANETS.map((p) => orbitLine(p.au * S, lin('#c8d4f0', 0.2), 1, 384));
@@ -180,7 +180,7 @@ export const trappist: SceneDef = {
         ty.update(s);
       },
       handoff: {
-        mesh: () => ({ geometry: bodies[E]!.mesh.geometry, matrix: bodies[E]!.mesh.matrixWorld, world }),
+        mesh: () => ({ geometry: bodies[E]!.surface.geometry, matrix: bodies[E]!.surface.matrixWorld, world }),
         point: () => {
           world.project(v.copy(pos[E]!), v);
           return { x: v.x, y: v.y, r: 160 };

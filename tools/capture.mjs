@@ -73,7 +73,7 @@ watchErrors(page, problems);
 
 const t0 = Date.now();
 await trapErrors(page);
-await page.goto(fileUrl(html, '?debug'));
+await page.goto(fileUrl(html, '?debug'), { waitUntil: 'commit' });
 // Ready, or the deck gave up (fallback message, uncaught error): fail at once instead of timing out.
 const startState = await waitForDeck(page);
 if (startState !== 'ok') {

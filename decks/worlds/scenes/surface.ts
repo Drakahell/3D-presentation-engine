@@ -120,7 +120,7 @@ export const surface: SceneDef = {
       const dir = new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
       const dist = SKY_R * 0.8;
       const r = dist * Math.tan(((n.size / 2) * Math.PI) / 180);
-      const b = planetBody({ kind: n.kind, colors: n.colors, seed: 70 + i, atmo: n.atmo, atmoAmount: 1, clouds: 0.5, radius: r, detail: 64, ambient: 0.0015 });
+      const b = planetBody(gfx, { kind: n.kind, colors: n.colors, seed: 70 + i, atmo: n.atmo, atmoAmount: 1, clouds: 0.5, radius: r, ambient: 0.0015 });
       b.mesh.position.copy(dir).multiplyScalar(dist);
       b.u.uSunPos.value.copy(sunFar);
       b.u.uSunColor.value.copy(sunCol).multiplyScalar(2.6);

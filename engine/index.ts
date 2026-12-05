@@ -36,6 +36,7 @@ export type { BlurOptions, Flow, Fx, PrepareOptions } from './fx/fx';
 export { polyArea, polyCentroid, polyClip, quadToSquare, squareToQuad } from './fx/geom';
 export { phase, stagger, timeline, type Phase } from './fx/timeline';
 export { instanceHandoff } from './fx/handoff';
+export { createStage, type Stage, type StageOptions, type StageRenderOptions } from './fx/stage';
 export type {
   HandoffCamera,
   HandoffCameraValue,
@@ -92,6 +93,7 @@ export {
 export type { CustomGlsl, Materials, PbrMaterial, PbrOptions, PbrUniforms } from './world/materials';
 export type { ShadowOptions, Shadows } from './world/shadows';
 export { generate, generateNow } from './world/generate';
+export { createPlanet, type AtmosphereOptions, type Planet, type PlanetColor, type PlanetKind, type PlanetMaps, type PlanetOptions, type RingOptions } from './world/planet';
 export type {
   ClusterParams,
   GeneratorName,

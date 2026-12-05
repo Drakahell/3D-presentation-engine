@@ -51,7 +51,7 @@ try {
   const page = await context.newPage();
   watchErrors(page, problems, 'show');
   await trapErrors(page);
-  await page.goto(fileUrl(html, '?debug'));
+  await page.goto(fileUrl(html, '?debug'), { waitUntil: 'commit' });
   const started = await waitForDeck(page);
   if (started !== 'ok') throw new Error(`the deck did not start: ${started}`);
   console.log(`[show-test] ${deck} ready in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -169,7 +169,7 @@ try {
   await step('a second show tab: the presenter keeps to its own show and warns', async () => {
     const other = await context.newPage();
     watchErrors(other, problems, 'second show');
-    await other.goto(fileUrl(html, '?debug'));
+    await other.goto(fileUrl(html, '?debug'), { waitUntil: 'commit' });
     expect((await waitForDeck(other)) === 'ok', 'the second show did not start');
     await pop.waitForFunction(() => [...document.querySelectorAll('.pr .flag')].some((f) => f.textContent.startsWith('2 show windows')), null, { timeout: 8000 });
     const a = await info();

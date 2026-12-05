@@ -29,7 +29,7 @@ export async function embedStills(html, { size = [1280, 720], quality = 0.8, gpu
     const problems = [];
     watchErrors(page, problems);
     await trapErrors(page);
-    await page.goto(fileUrl(html, '?debug&audio=off'));
+    await page.goto(fileUrl(html, '?debug&audio=off'), { waitUntil: 'commit' });
     const state = await waitForDeck(page);
     if (state !== 'ok') throw new Error(`the deck did not start: ${state}`);
     const scenes = await page.evaluate(() => {

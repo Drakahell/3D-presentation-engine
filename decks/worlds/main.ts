@@ -17,6 +17,7 @@ import { trappist } from './scenes/trappist';
 import { wobble } from './scenes/wobble';
 import { zone } from './scenes/zone';
 import { segments } from './transitions/segments';
+import { voyager } from './transitions/voyager';
 
 /** The engine's transitions carry no sound of their own: give the ones this deck uses theirs (audio/sounds.ts). */
 const SOUNDS: Record<string, TransitionAudio> = {
@@ -35,7 +36,7 @@ const deck = await createDeck({
   canvas: document.getElementById('stage') as HTMLCanvasElement,
   title: 'Другие миры',
   scenes: [skyScene, wobble, transit, census, zone, telescope, spectrum, trappist, surface, home],
-  transitions: [...voiced([...library, ...cinematic]), segments],
+  transitions: [...voiced([...library, ...cinematic]), segments, voyager],
   audio: {
     synth: () => new SynthWorker(),
     volume: 0.85,

@@ -72,7 +72,7 @@ async function open(label = '') {
   watchErrors(page, problems, label);
   await trapErrors(page);
   const t = Date.now();
-  await page.goto(fileUrl(html, '?debug&profile&audio=off'));
+  await page.goto(fileUrl(html, '?debug&profile&audio=off'), { waitUntil: 'commit' });
   const state = await waitForDeck(page);
   if (state !== 'ok') {
     await browser.close();

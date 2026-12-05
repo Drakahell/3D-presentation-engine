@@ -7,6 +7,7 @@
 import { createWorld, ease, type SceneDef } from '@engine';
 import { Color, GLSL3, Group, Mesh, PlaneGeometry, RawShaderMaterial, AdditiveBlending, Vector3, type LineBasicMaterial } from 'three';
 import { lin, orbitLine, planetBody, starBody } from '../lib/bodies';
+import { earthMaps } from '../lib/maps';
 import { blackbody, sky } from '../lib/sky';
 import { CYAN, DIM, GOLD, INK, presence as presenceOf, ROSE, type, X0 } from '../lib/ui';
 import frag from './zone.frag.glsl';
@@ -84,16 +85,17 @@ export const zone: SceneDef = {
     sys.add(disc);
 
     // the Sun's planets
+    // the Earth from NASA's maps (init), as in the finale
     const bodies = [
-      planetBody({ kind: 'rock', colors: ['#8a6a3a', '#d8b27a', '#f3e2b8'], seed: 3, atmo: '#ffd9a0', atmoAmount: 1.2, clouds: 0.9, radius: 0.2 }),
-      planetBody({ kind: 'ocean', colors: ['#0b2a5a', '#2f6a3a', '#d9c9a0'], seed: 7, atmo: '#7fb2ff', atmoAmount: 1, clouds: 0.55, radius: 0.21 }),
-      planetBody({ kind: 'rock', colors: ['#5a2414', '#a8522a', '#d89a6a'], seed: 12, atmo: '#ffb08a', atmoAmount: 0.25, radius: 0.15 }),
+      planetBody(gfx, { kind: 'rock', colors: ['#8a6a3a', '#d8b27a', '#f3e2b8'], seed: 3, atmo: '#ffd9a0', atmoAmount: 1.2, clouds: 0.9, radius: 0.2 }),
+      planetBody(gfx, { kind: 'ocean', colors: ['#0b2a5a', '#2f6a3a', '#d9c9a0'], seed: 7, atmo: '#7fb2ff', atmoAmount: 1, clouds: 0.5, radius: 0.21, res: 2048 }),
+      planetBody(gfx, { kind: 'rock', colors: ['#5a2414', '#a8522a', '#d89a6a'], seed: 12, atmo: '#ffb08a', atmoAmount: 0.25, radius: 0.15 }),
     ];
     const orbits = PLANETS.map(() => orbitLine(1, lin('#c8d4f0', 0.16), 1, 384));
     bodies.forEach((b) => sys.add(b.mesh));
     orbits.forEach((l) => sys.add(l));
     // the red dwarf's planet in its zone
-    const e = planetBody({ kind: 'ocean', colors: ['#0b2747', '#6b4a32', '#efe2cc'], seed: 21, atmo: '#ffb39a', atmoAmount: 0.9, clouds: 0.6, radius: 0.26 });
+    const e = planetBody(gfx, { kind: 'ocean', colors: ['#0b2747', '#6b4a32', '#efe2cc'], seed: 21, atmo: '#ffb39a', atmoAmount: 0.9, clouds: 0.6, radius: 0.26 });
     sys.add(e.mesh);
     const eOrbit = orbitLine(1, lin('#c8d4f0', 0.22), 1, 384);
     sys.add(eOrbit);
@@ -133,6 +135,13 @@ export const zone: SceneDef = {
       block.y = v.y + dy;
     };
     return {
+      async init() {
+        bodies[1]!.planet.useMaps(await earthMaps(gfx));
+      },
+      restore() {
+        bodies.forEach((b) => b.planet.rebake());
+        e.planet.rebake();
+      },
       update(s) {
         world.shots(
           s,

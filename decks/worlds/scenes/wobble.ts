@@ -48,7 +48,7 @@ export const wobble: SceneDef = {
     world.scene.add(sys);
     const star = starBody({ kelvin: 5200, radius: 1, bright: 2.2, cells: 34, spots: 0.4, glow: 0.35, reach: 0.6, spikes: 0.25 });
     sys.add(star.group);
-    const planet = planetBody({ kind: 'gas', colors: ['#2a1810', '#8a4a2a', '#e0a878'], seed: 4, atmo: '#ffb070', atmoAmount: 0.7, radius: 0.36 });
+    const planet = planetBody(gfx, { kind: 'gas', colors: ['#2a1810', '#8a4a2a', '#e0a878'], seed: 4, atmo: '#ffb070', atmoAmount: 0.7, radius: 0.36, res: 2048 });
     sys.add(planet.mesh);
     const orbit = orbitLine(R * (1 - K), lin(CYAN, 0.22));
     sys.add(orbit);

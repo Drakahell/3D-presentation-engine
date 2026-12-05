@@ -49,7 +49,7 @@ export const transit: SceneDef = {
     const orbitGroup = new Group();
     orbitGroup.rotation.x = TILT;
     world.scene.add(orbitGroup);
-    const planet = planetBody({ kind: 'gas', colors: ['#1d2236', '#4a5a8a', '#b8c4e0'], seed: 9, atmo: '#9ab8ff', atmoAmount: 0.6, radius: KP * RS });
+    const planet = planetBody(gfx, { kind: 'gas', colors: ['#1d2236', '#4a5a8a', '#b8c4e0'], seed: 9, atmo: '#9ab8ff', atmoAmount: 0.6, radius: KP * RS, res: 2048 });
     orbitGroup.add(planet.mesh);
     const orbit = orbitLine(R, lin(CYAN, 0.25));
     orbitGroup.add(orbit);

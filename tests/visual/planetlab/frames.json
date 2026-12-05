@@ -1,0 +1,15 @@
+{
+  "size": [640, 360],
+  "tolerance": 0.03,
+  "maxDiff": 0.002,
+  "frames": [
+    "earth/1",
+    "earth/3",
+    "ocean/2",
+    "rock/2",
+    "ice/1",
+    "lava/3",
+    "giant/1",
+    "giant/3"
+  ]
+}

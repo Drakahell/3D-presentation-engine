@@ -6,6 +6,7 @@
 import { createWorld, ease, type SceneDef } from '@engine';
 import { AdditiveBlending, Color, GLSL3, Group, Mesh, PlaneGeometry, RawShaderMaterial, Vector3 } from 'three';
 import { lin, planetBody } from '../lib/bodies';
+import { earthMaps } from '../lib/maps';
 import { sky } from '../lib/sky';
 import { DIM, GOLD, INK, type, X0 } from '../lib/ui';
 import beamsFrag from './beams.frag.glsl';
@@ -19,7 +20,7 @@ const FAR = 0.0007;
 export const home: SceneDef = {
   id: 'home',
   title: 'Бледная голубая точка',
-  enter: { use: 'disintegrate', params: { front: 'radial', direction: 'up', drift: 0.8, swirl: 0.35, density: 380, duration: 2.6 } },
+  enter: 'voyager',
   beats: [
     { dur: 3.4, hold: 6 },
     { dur: 7, hold: 8, cues: [{ at: 0.2, sfx: 'recede' }] },
@@ -64,8 +65,10 @@ export const home: SceneDef = {
     const system = new Group();
     world.scene.add(system);
     const sunCol = new Color(1, 0.97, 0.92).multiplyScalar(3.2);
-    const earth = planetBody({ kind: 'ocean', colors: ['#061a3a', '#4a4630', '#b9ae90'], seed: 5, atmo: '#6fa8ff', atmoAmount: 1.4, clouds: 0.6, radius: 1, detail: 160, ambient: 0.002 });
-    const moon = planetBody({ kind: 'rock', colors: ['#3a3836', '#7a7672', '#bdb8b0'], seed: 17, radius: 0.273, detail: 64, ambient: 0.001 });
+    // the Earth from NASA's maps (assets/, see SCRIPT.md): Blue Marble NG albedo, a water mask, Black Marble lights;
+    // clouds, air and light are the engine's. The maps arrive in init(); until then the generated world stands in.
+    const earth = planetBody(gfx, { kind: 'ocean', colors: ['#061a3a', '#4a4630', '#b9ae90'], seed: 5, clouds: 0.5, cities: 1, radius: 1, res: 4096, relief: 0.015, ambient: 0.0015, atmosphere: {} });
+    const moon = planetBody(gfx, { kind: 'rock', colors: ['#3a3836', '#7a7672', '#bdb8b0'], seed: 17, radius: 0.273, res: 2048, craters: 0.9, ambient: 0.001 });
     moon.mesh.position.copy(MOON_DIR).multiplyScalar(60);
     for (const b of [earth, moon]) {
       b.u.uSunPos.value.copy(SUN);
@@ -106,12 +109,19 @@ export const home: SceneDef = {
 
     const v = new Vector3();
     return {
+      async init() {
+        earth.planet.useMaps(await earthMaps(gfx));
+      },
+      restore() {
+        earth.planet.rebake();
+        moon.planet.rebake();
+      },
       update(s) {
         // the fall back: log scale over beat 1
         const k = s.k(1, 0.2, 6.6, ease.io3);
         const scale = Math.exp(Math.log(FAR) * k);
         system.scale.setScalar(scale);
-        earth.mesh.rotation.y = s.t * 0.02 + 2.2;
+        earth.mesh.rotation.y = s.t * 0.02 - 1.25;   // the Atlantic faces us: Africa and Europe in the day, the Americas' lights at night
         world.rig(
           s,
           { pos: [0.4, 0.7, 5.9], look: [-0.55, 0.08, 0], fov: 28 },
